@@ -1,0 +1,39 @@
+﻿<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#141713" />
+    <title>정서의 파편</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main id="steel-study" class="steel-study" aria-labelledby="steel-title">
+      <div class="steel-stage">
+        <header class="steel-header">
+          <h1 id="steel-title">정서의 파편</h1>
+          <div class="steel-actions" role="group" aria-label="작품 조작">
+            <input id="steel-photo" type="file" accept="image/*" hidden />
+            <button type="button" data-steel-action="photo" disabled>사진 바꾸기</button>
+            <button type="button" data-steel-action="save" aria-keyshortcuts="S" disabled>JPG 저장</button>
+          </div>
+        </header>
+        <p id="steel-instructions">사진을 누르면 크롬이 자라고, 다시 누르면 성장이 멈춥니다. 고정된 크롬은 마우스를 올리면 살짝 흔들립니다.</p>
+        <figure class="steel-figure">
+          <button type="button" class="steel-surface" aria-label="사진을 눌러 시작" aria-describedby="steel-instructions" disabled>
+            <canvas width="960" height="960" aria-hidden="true"></canvas>
+          </button>
+          <figcaption class="steel-caption">
+            <span class="steel-photo-name"></span>
+            <span class="steel-variation" aria-live="polite"></span>
+          </figcaption>
+        </figure>
+        <div class="steel-feedback">
+          <p class="steel-status" role="status">사진을 불러오는 중…</p>
+          <label><input class="steel-marker" type="checkbox" aria-keyshortcuts="M" disabled /> 원점 표시</label>
+        </div>
+      </div>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>
