@@ -32541,7 +32541,7 @@ void main() {
 			surface.disabled = !photo || !stage;
 			surface.setAttribute("aria-label", growing ? "사진을 눌러 크롬 고정" : "사진을 눌러 새 크롬 만들기");
 			settings.disabled = surface.disabled;
-			resetView.disabled = surface.disabled;
+			if (resetView) resetView.disabled = surface.disabled;
 			marker.disabled = !count;
 			save.disabled = !photo;
 			variation.textContent = !photo ? "" : count ? `크롬 ${count}개 · ${growing ? "성장 중" : "고정됨"}` : "원본";
@@ -32827,7 +32827,7 @@ void main() {
 		fileInput.addEventListener("change", changePhoto, { signal });
 		photoButton.disabled = false;
 		save.addEventListener("click", saveScene, { signal });
-		resetView.addEventListener("click", () => {
+		resetView?.addEventListener("click", () => {
 			travelKeys.clear();
 			stage.resetView();
 			clearHover();
