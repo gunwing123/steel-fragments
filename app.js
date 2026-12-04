@@ -32641,7 +32641,7 @@ void main() {
 		}
 		function paint(now) {
 			if (growing) stage.update(growing, Math.max(0, now - startedAt), motionPreference.matches);
-			drawSteelScene(ctx, photo, stage, marker.checked);
+			drawSteelScene(ctx, photo, stage, marker.checked && panel.dataset.controls !== "hidden");
 		}
 		function render(now) {
 			frameId = null;
@@ -32922,12 +32922,26 @@ void main() {
 				status.textContent = "현재 장면을 JPG로 저장했어요.";
 			}, "image/jpeg", .96);
 		}
+		function toggleControls() {
+			const hiding = panel.dataset.controls === "visible";
+			const settingsHadFocus = document.activeElement === settingsButton;
+			panel.dataset.controls = hiding ? "hidden" : "visible";
+			if (hiding && settingsDialog?.open) settingsDialog.close();
+			if (hiding && settingsHadFocus && !surface.disabled) surface.focus({ preventScroll: true });
+			requestDraw();
+		}
 		function handleShortcut(event) {
 			const { target } = event;
-			if (!photo || settingsDialog?.open || !(target instanceof Element) || event.defaultPrevented || event.altKey || event.metaKey) return;
+			if (!(target instanceof Element) || event.defaultPrevented || event.altKey || event.metaKey) return;
 			const key = event.key.toLowerCase();
-			const overPhoto = pointer && (target === document.body || target === document.documentElement);
-			const artworkActive = stage && (target === surface || overPhoto);
+			const documentFocused = target === document.body || target === document.documentElement;
+			if (!event.ctrlKey && !event.isComposing && (key === "h" || event.code === "KeyH") && (documentFocused || panel.contains(target))) {
+				event.preventDefault();
+				if (!event.repeat) toggleControls();
+				return;
+			}
+			if (!photo || settingsDialog?.open) return;
+			const artworkActive = stage && (target === surface || pointer && documentFocused);
 			if (event.ctrlKey) {
 				if (artworkActive && !event.shiftKey && (key === "z" || event.code === "KeyZ")) {
 					event.preventDefault();

@@ -67,26 +67,16 @@ body { margin: 0; overflow: hidden; }
   pointer-events: none;
 }
 
-.steel-heading { min-width: 0; }
-
-.steel-header h1 {
-  margin: 0;
-  color: #fafbf6;
-  font-family: Batang, "Noto Serif CJK KR", serif;
-  font-size: clamp(1.35rem, 2.55vw, 2.25rem);
-  font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -.065em;
-  text-shadow: 0 1px 5px #06110a, 0 2px 16px #07120bd9;
-}
+.steel-study[data-controls="hidden"] .steel-header { display: none; }
 
 .steel-key-guide {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px 10px;
   width: fit-content;
+  min-width: 0;
   max-width: 100%;
-  margin: 9px 0 0;
+  margin: 0;
   border: 1px solid #adc1b247;
   border-radius: 7px;
   padding: 7px 9px;
@@ -126,6 +116,7 @@ body { margin: 0; overflow: hidden; }
 .steel-dialog button:disabled { opacity: .56; cursor: default; }
 .steel-study :focus-visible { outline: 2px solid #d5e8d3; outline-offset: 3px; }
 .steel-study .steel-surface:focus-visible { outline-offset: -4px; }
+.steel-study[data-controls="hidden"] .steel-surface:focus-visible { outline: none; }
 
 .steel-caption, .steel-status {
   position: absolute;
@@ -158,6 +149,7 @@ body { margin: 0; overflow: hidden; }
   max-width: min(23rem, calc(100% - var(--ui-right) - var(--ui-left)));
 }
 .steel-status:empty { display: none; }
+.steel-study[data-controls="hidden"] :is(.steel-caption, .steel-status) { opacity: 0; }
 
 .steel-dialog {
   position: fixed;
