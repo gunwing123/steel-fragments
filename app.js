@@ -31780,12 +31780,29 @@ void main() {
 	//#region src/steel/steelCamera.js
 	var START_DEPTH = 1500;
 	var INITIAL_FAR = 4500;
-	var PHOTO_DEPTH = -1800;
+	var PHOTO_DEPTH = -600;
 	var MIN_ZOOM = .5;
 	var MAX_ZOOM = 4;
 	var LOOK_SPEED = .003;
 	var PITCH_LIMIT = MathUtils.degToRad(89);
 	var { clamp: clamp$1 } = MathUtils;
+	function remapPhotoDepth(position, previousDepth) {
+		const [x, y, z] = position;
+		if (z >= 0 || previousDepth === PHOTO_DEPTH) return {
+			position,
+			scale: 1
+		};
+		const depth = z * PHOTO_DEPTH / previousDepth;
+		const scale = (START_DEPTH - depth) / (START_DEPTH - z);
+		return {
+			position: [
+				x * scale,
+				y * scale,
+				depth
+			],
+			scale
+		};
+	}
 	function createSteelCamera() {
 		const camera = new PerspectiveCamera(30, 1, 5, INITIAL_FAR);
 		const direction = new Vector3();
@@ -31827,7 +31844,7 @@ void main() {
 				far: camera.far
 			};
 		}
-		function restore(saved) {
+		function restore(saved, previousPhotoDepth = PHOTO_DEPTH) {
 			if (!Array.isArray(saved.position) || saved.position.length !== 3 || !saved.position.every(Number.isFinite) || ![
 				saved.pitch,
 				saved.yaw,
@@ -31839,7 +31856,7 @@ void main() {
 			zoom = clamp$1(saved.zoom, MIN_ZOOM, MAX_ZOOM);
 			left = saved.left;
 			top = saved.top;
-			camera.position.fromArray(saved.position);
+			camera.position.fromArray(remapPhotoDepth(saved.position, previousPhotoDepth).position);
 			camera.rotation.set(clamp$1(saved.pitch, -PITCH_LIMIT, PITCH_LIMIT), saved.yaw, 0, "YXZ");
 			camera.far = Math.max(INITIAL_FAR, saved.far);
 			camera.updateMatrixWorld();
@@ -31906,8 +31923,9 @@ void main() {
 		}
 		function placementAt(point, layer) {
 			const photo = photoIntersection(point);
-			if (!photo) return null;
-			const depth = Math.min(layer, camera.position.z - 245);
+			if (!photo || photo.distance <= camera.near) return null;
+			const clearance = Math.min(245, (camera.position.z - PHOTO_DEPTH) / 2);
+			const depth = Math.min(layer, camera.position.z - clearance);
 			const placement = depth > PHOTO_DEPTH ? intersectionAt(point, depth) : null;
 			if (placement) return {
 				origin: placement.origin,
@@ -31920,7 +31938,7 @@ void main() {
 			};
 		}
 		function photoFrame() {
-			const scale = 3300 / START_DEPTH;
+			const scale = 2100 / START_DEPTH;
 			return {
 				width: width * scale,
 				height: height * scale,
@@ -32513,6 +32531,7 @@ void main() {
 		}
 		function snapshot() {
 			return {
+				photoDepth: view.photoFrame().depth,
 				pieces: pieces.map((piece) => snapshotChromeMesh(piece, sphere)),
 				deleted: deletedPieces.map(({ piece, index }) => ({
 					piece: snapshotChromeMesh(piece, sphere),
@@ -32523,17 +32542,26 @@ void main() {
 			};
 		}
 		function restore(saved) {
-			if (!Array.isArray(saved.pieces) || !Array.isArray(saved.deleted) || !Number.isSafeInteger(saved.placedCount) || saved.placedCount < saved.pieces.length) throw new Error("Invalid saved scene.");
-			view.restore(saved.camera);
-			for (const item of saved.pieces) {
+			const previousPhotoDepth = saved.photoDepth ?? -1800;
+			if (!Array.isArray(saved.pieces) || !Array.isArray(saved.deleted) || !Number.isSafeInteger(saved.placedCount) || saved.placedCount < saved.pieces.length || !Number.isFinite(previousPhotoDepth) || previousPhotoDepth >= 0) throw new Error("Invalid saved scene.");
+			function restorePiece(item) {
 				const piece = restoreChromeMesh(item);
+				const { position, scale } = remapPhotoDepth(item.position, previousPhotoDepth);
+				piece.root.position.fromArray(position);
+				piece.scale *= scale;
+				piece.body.scale.setScalar(piece.scale);
+				return piece;
+			}
+			view.restore(saved.camera, previousPhotoDepth);
+			for (const item of saved.pieces) {
+				const piece = restorePiece(item);
 				pieces.push(piece);
 				world.add(piece.root);
 			}
 			for (const { piece, index } of saved.deleted) {
 				if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid saved deletion history.");
 				deletedPieces.push({
-					piece: restoreChromeMesh(piece),
+					piece: restorePiece(piece),
 					index
 				});
 			}
