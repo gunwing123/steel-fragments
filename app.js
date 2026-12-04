@@ -621,6 +621,14 @@ THE SOFTWARE.
 	*/
 	var StaticDrawUsage = 35044;
 	/**
+	* The contents are intended to be respecified repeatedly by the application, and
+	* used many times as the source for drawing and image specification commands.
+	*
+	* @type {number}
+	* @constant
+	*/
+	var DynamicDrawUsage = 35048;
+	/**
 	* WebGL coordinate system.
 	*
 	* @type {number}
@@ -31619,6 +31627,11 @@ void main() {
 			max: 165,
 			value: 100
 		},
+		distance: {
+			min: 0,
+			max: 1800,
+			value: 600
+		},
 		nodes: {
 			min: 1,
 			max: 8,
@@ -31921,20 +31934,14 @@ void main() {
 				y: (1 - local.y) * height / 2
 			};
 		}
-		function placementAt(point, layer) {
+		function placementAt(point, distanceFromPhoto) {
+			if (!Number.isFinite(distanceFromPhoto) || distanceFromPhoto < 0) return null;
 			const photo = photoIntersection(point);
 			if (!photo || photo.distance <= camera.near) return null;
-			const clearance = Math.min(245, (camera.position.z - PHOTO_DEPTH) / 2);
-			const depth = Math.min(layer, camera.position.z - clearance);
-			const placement = depth > PHOTO_DEPTH ? intersectionAt(point, depth) : null;
-			if (placement) return {
+			const placement = intersectionAt(point, PHOTO_DEPTH + distanceFromPhoto);
+			return placement && {
 				origin: placement.origin,
-				scale: depth < 0 ? placement.distance / START_DEPTH : 1
-			};
-			const distance = (camera.near + photo.distance) / 2;
-			return {
-				origin: pointAlong(directionAt(point.x, point.y), distance),
-				scale: distance / START_DEPTH
+				scale: placement.distance / START_DEPTH
 			};
 		}
 		function photoFrame() {
@@ -32245,9 +32252,11 @@ void main() {
 			indices.push(a, b, a + SIDES, b, b + SIDES, a + SIDES);
 		}
 		const geometry = new BufferGeometry();
-		geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+		const position = new Float32BufferAttribute(positions, 3).setUsage(DynamicDrawUsage);
+		geometry.setAttribute("position", position);
 		geometry.setIndex(indices);
 		geometry.computeVertexNormals();
+		geometry.getAttribute("normal").setUsage(DynamicDrawUsage);
 		geometry.computeBoundingBox();
 		const mesh = new Mesh(geometry, material);
 		const cap = new Mesh(sphere, material);
@@ -32258,6 +32267,7 @@ void main() {
 			cap,
 			centers,
 			radii,
+			initialPositions: position.array.slice(),
 			row: 0
 		};
 	}
@@ -32296,13 +32306,34 @@ void main() {
 			...rig,
 			strokes,
 			joints,
-			scale
+			scale,
+			thickness: 1
 		};
 		for (const { mesh, cap } of strokes) body.add(mesh, cap);
 		for (const { mesh } of joints) body.add(mesh);
 		for (const mesh of body.children) mesh.userData.chrome = chrome;
 		updateChromeMesh(chrome, 0, false);
 		return chrome;
+	}
+	function setChromeThickness(chrome, thickness) {
+		if (chrome.thickness === thickness) return;
+		chrome.thickness = thickness;
+		for (const { mesh, centers, initialPositions } of chrome.strokes) {
+			const { geometry } = mesh;
+			const position = geometry.getAttribute("position");
+			for (let row = 0; row < centers.length; row++) {
+				const { x, y, z } = centers[row];
+				for (let side = 0; side < SIDES; side++) {
+					const vertex = row * SIDES + side;
+					const index = vertex * 3;
+					position.setXYZ(vertex, x + (initialPositions[index] - x) * thickness, y + (initialPositions[index + 1] - y) * thickness, z + (initialPositions[index + 2] - z) * thickness);
+				}
+			}
+			position.needsUpdate = true;
+			geometry.computeVertexNormals();
+			geometry.computeBoundingBox();
+			geometry.boundingSphere = null;
+		}
 	}
 	function updateChromeMesh(chrome, elapsed, reduced) {
 		const expansion = reduced ? 1 : 1 - .25 * Math.exp(-elapsed / 2800) - .05 / (1 + elapsed / 8500);
@@ -32316,7 +32347,7 @@ void main() {
 			stroke.cap.visible = row > 0 && (!stroke.closed || row < stroke.steps);
 			if (stroke.cap.visible) {
 				stroke.cap.position.copy(stroke.centers[row]);
-				const radius = stroke.radii[row] * .99;
+				const radius = stroke.radii[row] * .99 * chrome.thickness;
 				stroke.cap.scale.set(radius, radius, radius * .88);
 			}
 		}
@@ -32324,7 +32355,7 @@ void main() {
 			const t = reduced ? 1 : Math.min(1, (elapsed - joint.delay) / 470);
 			joint.mesh.visible = t >= 0;
 			if (!joint.mesh.visible) continue;
-			const radius = joint.radius * (.24 + .76 * (1 - (1 - t) ** 2));
+			const radius = joint.radius * (.24 + .76 * (1 - (1 - t) ** 2)) * chrome.thickness;
 			joint.mesh.scale.set(radius, radius, radius * .84);
 		}
 	}
@@ -32466,14 +32497,12 @@ void main() {
 		const pointerNdc = new Vector2();
 		let width = 0;
 		let height = 0;
-		let placedCount = 0;
 		let backdrop = null;
 		function clear() {
 			for (const piece of pieces) disposeChromeMesh(piece, sphere);
 			for (const { piece } of deletedPieces) disposeChromeMesh(piece, sphere);
 			pieces.length = 0;
 			deletedPieces.length = 0;
-			placedCount = 0;
 			if (backdrop) {
 				backdrop.removeFromParent();
 				backdrop.geometry.dispose();
@@ -32499,7 +32528,7 @@ void main() {
 			renderer.setSize(photo.layer.width, photo.layer.height, false);
 		}
 		function add(point, settings) {
-			const placement = view.placementAt(point, Math.min(placedCount, 100) * .07);
+			const placement = view.placementAt(point, settings.distance);
 			if (!placement) return null;
 			const scale = Math.min(width, height) * .79 * (settings.size / 100) * placement.scale;
 			const piece = createChromeMesh(settings, sphere, scale);
@@ -32507,18 +32536,19 @@ void main() {
 			piece.root.position.set(x, y, z);
 			world.add(piece.root);
 			pieces.push(piece);
-			placedCount++;
 			return piece;
 		}
-		function remove(piece) {
+		function remove(piece, { remember = true } = {}) {
 			const index = pieces.indexOf(piece);
 			if (index < 0) return false;
-			piece.root.removeFromParent();
 			pieces.splice(index, 1);
-			deletedPieces.push({
-				piece,
-				index
-			});
+			if (remember) {
+				piece.root.removeFromParent();
+				deletedPieces.push({
+					piece,
+					index
+				});
+			} else disposeChromeMesh(piece, sphere);
 			return true;
 		}
 		function undoDelete() {
@@ -32529,15 +32559,16 @@ void main() {
 			pieces.splice(index, 0, piece);
 			return true;
 		}
-		function snapshot() {
+		function snapshot(unconfirmedPiece) {
+			const confirmedPieces = pieces.filter((piece) => piece !== unconfirmedPiece);
 			return {
 				photoDepth: view.photoFrame().depth,
-				pieces: pieces.map((piece) => snapshotChromeMesh(piece, sphere)),
+				pieces: confirmedPieces.map((piece) => snapshotChromeMesh(piece, sphere)),
 				deleted: deletedPieces.map(({ piece, index }) => ({
 					piece: snapshotChromeMesh(piece, sphere),
 					index
 				})),
-				placedCount,
+				placedCount: confirmedPieces.length + deletedPieces.length,
 				camera: view.snapshot()
 			};
 		}
@@ -32565,7 +32596,6 @@ void main() {
 					index
 				});
 			}
-			placedCount = saved.placedCount;
 		}
 		function position(piece) {
 			return view.screenAt(piece.root.position);
@@ -32598,7 +32628,13 @@ void main() {
 			const frame = view.photoFrame();
 			p.x = clamp(p.x + offset.x, -frame.width / 2, frame.width / 2);
 			p.y = clamp(p.y + offset.y, -frame.height / 2, frame.height / 2);
-			p.z = Math.max(frame.depth + 1, p.z + offset.z);
+			p.z = Math.max(frame.depth, p.z + offset.z);
+		}
+		function distanceFromPhoto(piece) {
+			return piece.root.position.z - view.photoFrame().depth;
+		}
+		function setDistance(piece, distance) {
+			piece.root.position.z = view.photoFrame().depth + distance;
 		}
 		function animateTilt(hovered, point, now, elapsed) {
 			let moving = false;
@@ -32634,6 +32670,9 @@ void main() {
 			rotate,
 			move,
 			animateTilt,
+			distanceFromPhoto,
+			setDistance,
+			setThickness: setChromeThickness,
 			zoomAt: view.zoomAt,
 			look: view.look,
 			travel: view.travel,
@@ -32666,14 +32705,16 @@ void main() {
 		ctx.stroke();
 		ctx.restore();
 	}
-	function drawSteelScene(ctx, photo, stage, markerVisible) {
+	function drawSteelScene(ctx, photo, stage, markerVisible, selectedPiece) {
 		if (!stage) {
 			ctx.drawImage(photo.layer, 0, 0, photo.width, photo.height);
 			return;
 		}
 		stage.render();
 		ctx.drawImage(stage.canvas, 0, 0, photo.width, photo.height);
-		if (markerVisible) for (const piece of stage.pieces) {
+		if (!markerVisible && !selectedPiece) return;
+		const marked = markerVisible ? stage.pieces : [selectedPiece];
+		for (const piece of marked) {
 			const origin = stage.position(piece);
 			if (origin) drawOriginMarker(ctx, origin);
 		}
@@ -32833,6 +32874,9 @@ void main() {
 	//#region src/steel/steelStudy.js
 	var LOGICAL_EDGE = 960;
 	var DRAG_THRESHOLD = 4;
+	var HOLD_DELAY = 180;
+	var THICKNESS_STEPS = 16;
+	var { distance: DISTANCE_LIMITS } = CHROME_CONTROLS;
 	var WHEEL_SENSITIVITY = .0018;
 	var TRAVEL_SPEED = 1.05;
 	var TRAVEL_STEP = 42;
@@ -32869,9 +32913,15 @@ void main() {
 		link.remove();
 		setTimeout(() => URL.revokeObjectURL(url), 1e3);
 	}
-	function numberSetting(input, { min, max, value }) {
-		const number = input.valueAsNumber;
+	function boundedSetting(number, { min, max, value }) {
 		return Number.isFinite(number) ? Math.max(min, Math.min(max, Math.round(number))) : value;
+	}
+	function numberSetting(input, limits) {
+		return boundedSetting(input.valueAsNumber, limits);
+	}
+	function thicknessFromHold(duration) {
+		const fraction = Math.max(0, Math.min(1, (duration - HOLD_DELAY) / 1520));
+		return 1 + 1.6 * Math.round(fraction * THICKNESS_STEPS) / THICKNESS_STEPS;
 	}
 	function createSteelStudy(panel) {
 		const canvas = panel.querySelector("canvas");
@@ -32899,6 +32949,10 @@ void main() {
 		const workStatus = panel.querySelector(".steel-work-status");
 		const closeSettings = panel.querySelector("[data-steel-action=\"close-settings\"]");
 		const settings = panel.querySelector(".steel-settings");
+		const distanceSettings = panel.querySelector(".steel-distance-settings");
+		const distanceTarget = panel.querySelector("#steel-distance-target");
+		const distanceNumber = panel.querySelector("#steel-distance-number");
+		const distanceRange = panel.querySelector("#steel-distance-range");
 		const size = panel.querySelector("#steel-size");
 		const sizeValue = panel.querySelector("#steel-size-value");
 		const nodes = panel.querySelector("#steel-nodes");
@@ -32924,6 +32978,9 @@ void main() {
 		let pointer = null;
 		let pressed = null;
 		let ignoreClick = false;
+		let pointerHold = 0;
+		let nextDistance = DISTANCE_LIMITS.value;
+		let distancePiece = null;
 		let frameId = null;
 		let lastDrawAt = null;
 		let uploadRequest = 0;
@@ -32932,6 +32989,45 @@ void main() {
 		let savePending = false;
 		let saveGeneration = 0;
 		let exporting = false;
+		function syncDistanceInputs() {
+			const distance = distancePiece ? Math.max(0, Math.round(stage.distanceFromPhoto(distancePiece))) : nextDistance;
+			const maximum = String(Math.max(DISTANCE_LIMITS.max, distance));
+			distanceNumber.max = distanceRange.max = maximum;
+			distanceNumber.value = distanceRange.value = String(distance);
+		}
+		function selectDistanceTarget(piece) {
+			distancePiece = piece;
+			distanceTarget.value = piece ? String(stage.pieces.indexOf(piece)) : "";
+			syncDistanceInputs();
+			requestDraw();
+		}
+		function updateDistanceTargets() {
+			const pieces = stage?.pieces ?? [];
+			const options = pieces.map((_, index) => new Option("크롬 " + (index + 1), String(index)));
+			distanceTarget.replaceChildren(new Option("다음 크롬", ""), ...options);
+			selectDistanceTarget(pieces.includes(distancePiece) ? distancePiece : null);
+		}
+		function changeDistance(event) {
+			const input = event.currentTarget;
+			if (Number.isFinite(input.valueAsNumber)) {
+				const max = Number(distanceRange.max);
+				const distance = numberSetting(input, {
+					...DISTANCE_LIMITS,
+					max
+				});
+				if (distancePiece) stage.setDistance(distancePiece, distance);
+				else nextDistance = distance;
+				distanceRange.value = String(distance);
+				if (input === distanceRange) distanceNumber.value = String(distance);
+				clearPlacementError();
+				requestDraw();
+				queueAutosave();
+			}
+			if (event.type === "change") {
+				syncDistanceInputs();
+				saveNow();
+			}
+		}
 		function updateControls() {
 			const count = stage?.pieces.length ?? 0;
 			panel.dataset.phase = growing ? "running" : count ? "frozen" : "idle";
@@ -32939,6 +33035,8 @@ void main() {
 			surface.disabled = !photo || !stage;
 			surface.setAttribute("aria-label", growing ? "사진을 눌러 크롬 고정" : "사진을 눌러 새 크롬 만들기");
 			settings.disabled = surface.disabled;
+			distanceSettings.disabled = surface.disabled;
+			updateDistanceTargets();
 			if (resetView) resetView.disabled = surface.disabled;
 			marker.disabled = !count;
 			save.disabled = !photo;
@@ -32948,6 +33046,7 @@ void main() {
 		function readSettings() {
 			return {
 				size: numberSetting(size, CHROME_CONTROLS.size),
+				distance: nextDistance,
 				nodes: numberSetting(nodes, CHROME_CONTROLS.nodes),
 				leaves: numberSetting(leaves, CHROME_CONTROLS.leaves),
 				color: color.value
@@ -32955,6 +33054,8 @@ void main() {
 		}
 		function applySettings(values) {
 			size.value = String(values.size);
+			nextDistance = boundedSetting(values.distance, DISTANCE_LIMITS);
+			syncDistanceInputs();
 			nodes.value = String(values.nodes);
 			leaves.value = String(values.leaves);
 			color.value = values.color;
@@ -32988,7 +33089,7 @@ void main() {
 					blob: photo.blob,
 					name: photo.name
 				},
-				scene: stage.snapshot(),
+				scene: stage.snapshot(pressed?.created),
 				settings: readSettings(),
 				markerVisible: marker.checked
 			};
@@ -33005,8 +33106,12 @@ void main() {
 			if (frameId === null && photo && !signal.aborted) frameId = requestAnimationFrame(render);
 		}
 		function paint(now) {
-			if (growing) stage.update(growing, Math.max(0, now - startedAt), motionPreference.matches);
-			drawSteelScene(ctx, photo, stage, marker.checked && panel.dataset.controls !== "hidden");
+			if (growing) {
+				if (pressed?.created === growing) stage.setThickness(growing, thicknessFromHold(now - pressed.downAt));
+				stage.update(growing, Math.max(0, now - startedAt), motionPreference.matches);
+			}
+			const showMarkers = marker.checked && panel.dataset.controls !== "hidden";
+			drawSteelScene(ctx, photo, stage, showMarkers, settingsDialog.open ? distancePiece : null);
 		}
 		function render(now) {
 			frameId = null;
@@ -33016,10 +33121,12 @@ void main() {
 			const tilting = stage?.animateTilt(autoTilt ? hovered : null, autoTilt ? pointer : null, now, elapsed);
 			paint(now);
 			lastDrawAt = now;
-			if (growing || traveling) queueAutosave();
+			if (growing && growing !== pressed?.created || traveling) queueAutosave();
 			if (growing || tilting || traveling) requestDraw();
 		}
 		function setPhoto(image, name, blob, savedScene = null) {
+			cancelDrag();
+			clearPlacementError();
 			const ratio = Math.max(.4, Math.min(2.5, image.naturalWidth / image.naturalHeight));
 			const width = Math.round(LOGICAL_EDGE * Math.min(1, ratio));
 			const height = Math.round(LOGICAL_EDGE * Math.min(1, 1 / ratio));
@@ -33041,7 +33148,6 @@ void main() {
 			photoName.title = name;
 			growing = null;
 			clearMovementKeys();
-			cancelDrag();
 			updateControls();
 			requestDraw();
 		}
@@ -33154,6 +33260,7 @@ void main() {
 		}
 		function resetCamera() {
 			clearMovementKeys();
+			clearPlacementError();
 			stage.resetView();
 			refreshHover();
 			requestDraw();
@@ -33163,6 +33270,7 @@ void main() {
 		function startDrag(event) {
 			if (!stage || !photo || pressed || !event.isPrimary || event.button !== 0 && event.button !== 1) return;
 			ignoreClick = false;
+			pointerHold = 0;
 			const point = photoPoint(event);
 			const turningCamera = event.button === 1;
 			if (turningCamera) {
@@ -33171,7 +33279,7 @@ void main() {
 				setHovered(null);
 				surface.dataset.tool = "grabbing";
 			}
-			pressed = {
+			const gesture = {
 				id: event.pointerId,
 				turningCamera,
 				piece: !turningCamera && stage.pieces.length ? stage.pick(point) : null,
@@ -33181,9 +33289,30 @@ void main() {
 				startY: event.clientY,
 				x: event.clientX,
 				y: event.clientY,
-				point
+				point,
+				downAt: performance.now(),
+				holdTimer: null,
+				created: null
 			};
+			pressed = gesture;
 			surface.setPointerCapture(event.pointerId);
+			if (!turningCamera && !growing && insidePhoto(point)) gesture.holdTimer = setTimeout(() => {
+				if (pressed !== gesture || growing) return;
+				gesture.created = beginGrowth(point, gesture.downAt);
+				if (gesture.created) {
+					updateControls();
+					requestDraw();
+				}
+			}, HOLD_DELAY);
+		}
+		function cancelHold(gesture) {
+			clearTimeout(gesture.holdTimer);
+			if (!gesture.created) return;
+			stage.remove(gesture.created, { remember: false });
+			growing = null;
+			gesture.created = null;
+			updateControls();
+			requestDraw();
 		}
 		function updatePointer(event) {
 			if (!pressed) {
@@ -33191,8 +33320,11 @@ void main() {
 				return;
 			}
 			if (event.pointerId !== pressed.id) return;
-			if (!pressed.moved && Math.hypot(event.clientX - pressed.startX, event.clientY - pressed.startY) < DRAG_THRESHOLD) return;
-			pressed.moved = true;
+			if (!pressed.moved) {
+				if (Math.hypot(event.clientX - pressed.startX, event.clientY - pressed.startY) < DRAG_THRESHOLD) return;
+				pressed.moved = true;
+				cancelHold(pressed);
+			}
 			const { piece, turningCamera } = pressed;
 			if (!turningCamera && !piece) return;
 			const point = pressed.shift && !turningCamera ? photoPoint(event) : pressed.point;
@@ -33210,38 +33342,69 @@ void main() {
 		}
 		function finishDrag(event) {
 			if (pressed?.id !== event.pointerId) return;
-			const changed = pressed.moved && (pressed.turningCamera || pressed.piece);
-			ignoreClick = !pressed.turningCamera && pressed.moved;
+			const gesture = pressed;
+			clearTimeout(gesture.holdTimer);
+			const now = performance.now();
+			pointerHold = now - gesture.downAt;
+			const changed = gesture.moved && (gesture.turningCamera || gesture.piece);
+			ignoreClick = !gesture.turningCamera && (gesture.moved || Boolean(gesture.created));
 			pressed = null;
 			if (surface.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
 			delete surface.dataset.tool;
 			updateHover(event);
-			if (changed) saveNow();
+			if (gesture.created) {
+				stage.setThickness(gesture.created, thicknessFromHold(pointerHold));
+				stage.update(gesture.created, now - startedAt, motionPreference.matches);
+				requestDraw();
+			}
+			if (changed || gesture.created) saveNow();
 		}
 		function cancelDrag(event) {
 			if (event && pressed?.id !== event.pointerId) return;
-			const id = pressed?.id;
+			const gesture = pressed;
 			pressed = null;
-			if (id !== void 0 && surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+			if (gesture) {
+				cancelHold(gesture);
+				if (surface.hasPointerCapture(gesture.id)) surface.releasePointerCapture(gesture.id);
+			}
 			clearHover();
 		}
 		function preventMiddleClick(event) {
 			if (event.button === 1) event.preventDefault();
 		}
-		function toggleGrowth(origin) {
+		function clearPlacementError() {
+			if (!status.hasAttribute("data-placement-error")) return;
+			status.removeAttribute("data-placement-error");
+			status.textContent = "";
+		}
+		function beginGrowth(origin, start) {
+			if (!stage.hitsPhoto(origin)) return null;
+			const values = readSettings();
+			const piece = stage.add(origin, values);
+			if (!piece) {
+				status.dataset.placementError = "";
+				status.textContent = "이 시점에서 지정한 거리에 놓기 어려워요. 카메라를 뒤로 옮기거나 거리를 줄여 주세요.";
+				return null;
+			}
+			applySettings(values);
+			growing = piece;
+			startedAt = start;
+			clearPlacementError();
+			return piece;
+		}
+		function toggleGrowth(origin, hold = 0) {
+			if (pressed?.created) return;
 			if (growing) {
 				stage.freeze(growing);
 				growing = null;
-				status.textContent = "";
 			} else {
-				const values = readSettings();
-				growing = stage.add(origin, values);
-				if (!growing) return;
-				applySettings(values);
-				startedAt = performance.now();
-				if (motionPreference.matches) stage.update(growing, 0, true);
-				status.textContent = "";
+				const piece = beginGrowth(origin, performance.now());
+				if (!piece) return;
+				stage.setThickness(piece, thicknessFromHold(hold));
+				stage.update(piece, 0, motionPreference.matches);
 			}
+			clearPlacementError();
+			status.textContent = "";
 			updateControls();
 			requestDraw();
 			saveNow();
@@ -33319,6 +33482,27 @@ void main() {
 				exporting = false;
 				if (!signal.aborted) saveHtml.disabled = false;
 			}
+		}
+		function openSettings(piece = null) {
+			clearMovementKeys();
+			cancelDrag();
+			selectDistanceTarget(piece);
+			settingsDialog.showModal();
+			settingsButton.setAttribute("aria-expanded", "true");
+			if (piece) distanceNumber.focus({ preventScroll: true });
+			requestDraw();
+		}
+		function pickDistanceTarget(event) {
+			if (pressed) {
+				event.preventDefault();
+				return;
+			}
+			if (!stage || !photo || event.button !== 2) return;
+			const point = photoPoint(event);
+			const piece = insidePhoto(point) ? stage.pick(point, { allowOrigin: false }) : null;
+			if (!piece) return;
+			event.preventDefault();
+			openSettings(piece);
 		}
 		function toggleControls() {
 			const hiding = panel.dataset.controls === "visible";
@@ -33399,6 +33583,7 @@ void main() {
 		surface.addEventListener("pointerup", finishDrag, { signal });
 		surface.addEventListener("pointercancel", cancelDrag, { signal });
 		surface.addEventListener("lostpointercapture", cancelDrag, { signal });
+		surface.addEventListener("contextmenu", pickDistanceTarget, { signal });
 		surface.addEventListener("click", (event) => {
 			if (!photo || !stage || event.button !== 0) return;
 			if (event.detail && ignoreClick) {
@@ -33406,7 +33591,7 @@ void main() {
 				return;
 			}
 			const point = event.detail ? photoPoint(event) : defaultOrigin();
-			if (insidePhoto(point)) toggleGrowth(point);
+			if (insidePhoto(point)) toggleGrowth(point, event.detail ? pointerHold : 0);
 		}, { signal });
 		size.addEventListener("input", () => {
 			sizeValue.value = `${size.value}%`;
@@ -33417,21 +33602,24 @@ void main() {
 		for (const [input, limits] of [[nodes, CHROME_CONTROLS.nodes], [leaves, CHROME_CONTROLS.leaves]]) input.addEventListener("change", () => {
 			input.value = String(numberSetting(input, limits));
 		}, { signal });
+		distanceTarget.addEventListener("change", () => {
+			selectDistanceTarget((distanceTarget.value === "" ? null : stage.pieces[Number(distanceTarget.value)]) ?? null);
+		}, { signal });
+		for (const input of [distanceNumber, distanceRange]) {
+			input.addEventListener("input", changeDistance, { signal });
+			input.addEventListener("change", changeDistance, { signal });
+		}
 		photoButton.addEventListener("click", () => fileInput.click(), { signal });
 		fileInput.addEventListener("change", changePhoto, { signal });
 		settings.addEventListener("input", queueAutosave, { signal });
 		settings.addEventListener("change", saveNow, { signal });
 		if (settingsButton && settingsDialog && closeSettings) {
-			settingsButton.addEventListener("click", () => {
-				clearMovementKeys();
-				cancelDrag();
-				settingsDialog.showModal();
-				settingsButton.setAttribute("aria-expanded", "true");
-			}, { signal });
+			settingsButton.addEventListener("click", () => openSettings(), { signal });
 			closeSettings.addEventListener("click", () => settingsDialog.close(), { signal });
 			settingsDialog.addEventListener("close", () => {
 				settingsButton.setAttribute("aria-expanded", "false");
 				if (!surface.disabled) surface.focus({ preventScroll: true });
+				requestDraw();
 			}, { signal });
 			settingsDialog.addEventListener("click", (event) => {
 				if (event.target !== settingsDialog) return;
@@ -33512,6 +33700,7 @@ void main() {
 		}
 		initializeWork();
 		return () => {
+			cancelDrag();
 			flushAutosave();
 			events.abort();
 			if (frameId !== null) cancelAnimationFrame(frameId);
