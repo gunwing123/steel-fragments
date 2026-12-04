@@ -31821,12 +31821,20 @@ void main() {
 			updateProjection();
 			return true;
 		}
-		function travel(distance) {
-			const depth = clamp$1(camera.position.z - distance, FORWARD_LIMIT, BACKWARD_LIMIT);
+		function travel(forward, sideways = 0) {
+			const depth = clamp$1(camera.position.z - forward, FORWARD_LIMIT, BACKWARD_LIMIT);
 			const step = camera.position.z - depth;
-			if (!step) return false;
-			camera.position.x += (left + width / (2 * zoom) - width / 2) * step / START_DEPTH;
-			camera.position.y += (height / 2 - top - height / (2 * zoom)) * step / START_DEPTH;
+			const centerX = left + width / (2 * zoom) - width / 2;
+			const centerY = height / 2 - top - height / (2 * zoom);
+			let x = camera.position.x + centerX * step / START_DEPTH;
+			if (sideways) {
+				const offset = centerX * (depth - PHOTO_DEPTH) / START_DEPTH;
+				const edge = photoFrame().width / 2;
+				x = clamp$1(x + sideways, Math.min(x, -edge - offset), Math.max(x, edge - offset));
+			}
+			if (!step && x === camera.position.x) return false;
+			camera.position.x = x;
+			camera.position.y += centerY * step / START_DEPTH;
 			camera.position.z = depth;
 			camera.updateMatrixWorld();
 			return true;
@@ -32278,7 +32286,7 @@ void main() {
 		const layer = document.createElement("canvas");
 		const ctx = layer.getContext("2d", { alpha: false });
 		setSteelCanvasResolution(ctx, width, height);
-		const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+		const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
 		const fittedWidth = image.naturalWidth * scale;
 		const fittedHeight = image.naturalHeight * scale;
 		ctx.fillStyle = "#171b17";
@@ -32475,6 +32483,7 @@ void main() {
 	var WHEEL_SENSITIVITY = .0018;
 	var TRAVEL_SPEED = 1.05;
 	var TRAVEL_STEP = 42;
+	var CHROME_STEP = 13;
 	var ARROW_DIRECTIONS = {
 		arrowleft: [-1, 0],
 		arrowright: [1, 0],
@@ -32507,6 +32516,9 @@ void main() {
 		const photoButton = panel.querySelector("[data-steel-action=\"photo\"]");
 		const save = panel.querySelector("[data-steel-action=\"save\"]");
 		const resetView = panel.querySelector("[data-steel-action=\"reset-view\"]");
+		const settingsButton = panel.querySelector("[data-steel-action=\"settings\"]");
+		const settingsDialog = panel.querySelector("#steel-settings-dialog");
+		const closeSettings = panel.querySelector("[data-steel-action=\"close-settings\"]");
 		const settings = panel.querySelector(".steel-settings");
 		const size = panel.querySelector("#steel-size");
 		const sizeValue = panel.querySelector("#steel-size-value");
@@ -32518,6 +32530,7 @@ void main() {
 		const events = new AbortController();
 		const { signal } = events;
 		const travelKeys = /* @__PURE__ */ new Set();
+		const chromeKeys = /* @__PURE__ */ new Set();
 		let stage;
 		try {
 			stage = createSteelStage();
@@ -32528,6 +32541,7 @@ void main() {
 		let growing = null;
 		let startedAt = 0;
 		let hovered = null;
+		let movingChrome = null;
 		let pointer = null;
 		let pressed = null;
 		let ignoreClick = false;
@@ -32567,8 +32581,7 @@ void main() {
 		function render(now) {
 			frameId = null;
 			const elapsed = lastDrawAt === null ? 16 : Math.max(0, now - lastDrawAt);
-			const distance = travelDirection() * Math.min(elapsed, 40) * TRAVEL_SPEED;
-			const traveling = distance !== 0 && stage.travel(distance);
+			const traveling = travelCamera(Math.min(elapsed, 40) * TRAVEL_SPEED);
 			const autoTilt = !pressed && !traveling && !motionPreference.matches;
 			const tilting = stage?.animateTilt(autoTilt ? hovered : null, autoTilt ? pointer : null, now, elapsed);
 			paint(now);
@@ -32582,11 +32595,10 @@ void main() {
 			photo = prepareSteelPhoto(image, width, height);
 			setSteelCanvasResolution(ctx, width, height);
 			stage?.resize(photo);
-			panel.style.setProperty("--photo-ratio", String(width / height));
 			photoName.textContent = name;
 			photoName.title = name;
 			growing = null;
-			travelKeys.clear();
+			clearMovementKeys();
 			cancelDrag();
 			updateControls();
 			requestDraw();
@@ -32601,31 +32613,40 @@ void main() {
 		}
 		function photoPoint(event) {
 			const rect = canvas.getBoundingClientRect();
+			const scale = Math.max(rect.width / canvas.width, rect.height / canvas.height);
+			const fittedWidth = canvas.width * scale;
+			const fittedHeight = canvas.height * scale;
 			return {
-				x: (event.clientX - rect.left) / rect.width * photo.width,
-				y: (event.clientY - rect.top) / rect.height * photo.height
+				x: (event.clientX - rect.left + (fittedWidth - rect.width) / 2) / fittedWidth * photo.width,
+				y: (event.clientY - rect.top + (fittedHeight - rect.height) / 2) / fittedHeight * photo.height
 			};
 		}
 		function insidePhoto(point) {
 			return point.x >= 0 && point.x <= photo.width && point.y >= 0 && point.y <= photo.height;
 		}
+		function setHovered(piece) {
+			hovered = piece;
+			if (piece) surface.dataset.tool = "grab";
+			else delete surface.dataset.tool;
+		}
+		function refreshHover() {
+			setHovered(pointer && stage?.pieces.length ? stage.pick(pointer) : null);
+		}
 		function clearHover() {
-			hovered = null;
 			pointer = null;
-			delete surface.dataset.tool;
+			setHovered(null);
 			if (stage?.pieces.length) requestDraw();
 		}
 		function updateHover(event) {
-			if (!stage || !photo || event.pointerType === "touch" || !stage.pieces.length) return;
+			if (!stage || !photo || event.pointerType === "touch") return;
 			const point = photoPoint(event);
 			if (!insidePhoto(point)) {
 				clearHover();
 				return;
 			}
 			pointer = point;
-			hovered = stage.pick(point);
-			surface.dataset.tool = hovered ? "grab" : "";
-			requestDraw();
+			refreshHover();
+			if (stage.pieces.length) requestDraw();
 		}
 		function zoomView(event) {
 			if (!photo || !stage || pressed || event.ctrlKey || event.metaKey) return;
@@ -32646,19 +32667,52 @@ void main() {
 				requestDraw();
 			}
 		}
-		function travelDirection() {
-			return Number(travelKeys.has("arrowup")) - Number(travelKeys.has("arrowdown"));
+		function travelCamera(distance) {
+			if (!travelKeys.size || !distance) return false;
+			const forward = Number(travelKeys.has("arrowup")) - Number(travelKeys.has("arrowdown"));
+			const sideways = Number(travelKeys.has("arrowright")) - Number(travelKeys.has("arrowleft"));
+			const magnitude = Math.hypot(forward, sideways);
+			if (!magnitude) return false;
+			const step = distance / magnitude;
+			return stage.travel(forward * step, sideways * step);
 		}
-		function startTravel(event, key) {
-			event.preventDefault();
+		function startTravel(key) {
 			if (travelKeys.has(key)) return;
 			travelKeys.add(key);
-			stage.travel(travelDirection() * TRAVEL_STEP);
-			clearHover();
+			travelCamera(TRAVEL_STEP);
+			setHovered(null);
 			requestDraw();
 		}
-		function stopTravel(event) {
-			if (travelKeys.delete(event.key.toLowerCase()) && travelKeys.size) requestDraw();
+		function moveChromeWithKey(key, [x, y]) {
+			travelKeys.clear();
+			if (!chromeKeys.size) movingChrome = pointer ? stage.pick(pointer) : null;
+			chromeKeys.add(key);
+			if (!movingChrome) return;
+			stage.move(movingChrome, x * CHROME_STEP, y * CHROME_STEP);
+			requestDraw();
+		}
+		function clearMovementKeys() {
+			travelKeys.clear();
+			chromeKeys.clear();
+			movingChrome = null;
+		}
+		function releaseMovementKey(event) {
+			const key = event.key.toLowerCase();
+			const cameraStopped = travelKeys.delete(key);
+			const chromeStopped = key === "shift" ? chromeKeys.size > 0 : chromeKeys.delete(key);
+			if (key === "shift") chromeKeys.clear();
+			if (!chromeKeys.size) movingChrome = null;
+			if (cameraStopped || chromeStopped) {
+				if (!travelKeys.size && !chromeKeys.size && !pressed) refreshHover();
+				requestDraw();
+			}
+		}
+		function resetCamera() {
+			clearMovementKeys();
+			stage.resetView();
+			refreshHover();
+			requestDraw();
+			if (!settingsDialog?.open) surface.focus({ preventScroll: true });
 		}
 		function startDrag(event) {
 			if (!stage || !photo || !event.isPrimary || event.button !== 0) return;
@@ -32737,6 +32791,7 @@ void main() {
 				if (signal.aborted || request !== uploadRequest) return;
 				setPhoto(nextPhoto, file.name);
 				status.textContent = stage ? "" : "크롬을 만들려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
+				if (settingsDialog?.open) settingsDialog.close();
 			} catch {
 				if (!signal.aborted && request === uploadRequest) status.textContent = "사진을 열 수 없어요. JPG, PNG 또는 WebP로 다시 선택해 주세요.";
 			} finally {
@@ -32766,19 +32821,34 @@ void main() {
 			}, "image/jpeg", .96);
 		}
 		function handleShortcut(event) {
-			if (!photo || event.target.matches("input") || event.ctrlKey || event.altKey || event.metaKey) return;
+			const { target } = event;
+			if (!photo || settingsDialog?.open || !(target instanceof Element) || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
 			const key = event.key.toLowerCase();
-			const direction = ARROW_DIRECTIONS[key];
-			if (event.target === surface && stage && !event.shiftKey && (key === "arrowup" || key === "arrowdown")) {
-				startTravel(event, key);
-				return;
+			const overPhoto = pointer && (target === document.body || target === document.documentElement);
+			if (stage && (target === surface || overPhoto)) {
+				const direction = ARROW_DIRECTIONS[key];
+				if (direction) {
+					event.preventDefault();
+					if (event.shiftKey) moveChromeWithKey(key, direction);
+					else startTravel(key);
+					return;
+				}
+				if (key === "shift" && travelKeys.size) {
+					travelKeys.clear();
+					refreshHover();
+					requestDraw();
+				}
+				if (!event.shiftKey && (key === " " || key === "0")) {
+					event.preventDefault();
+					if (!event.repeat) {
+						if (key === "0") resetCamera();
+						else toggleGrowth(pointer ?? defaultOrigin());
+					}
+					return;
+				}
 			}
-			const piece = stage?.pieces.at(-1);
-			if (direction && event.target === surface && piece) {
-				const [x, y] = direction;
-				(event.shiftKey ? stage.move : stage.rotate)(piece, x * 13, y * 13);
-				requestDraw();
-			} else if (!event.repeat) switch (key) {
+			if (!panel.contains(target) || target.matches("input") || event.repeat) return;
+			switch (key) {
 				case "r":
 					if (stage) toggleGrowth(defaultOrigin());
 					break;
@@ -32790,7 +32860,6 @@ void main() {
 					break;
 				default: return;
 			}
-			else return;
 			event.preventDefault();
 		}
 		surface.addEventListener("pointerdown", startDrag, { signal });
@@ -32798,7 +32867,7 @@ void main() {
 			signal,
 			passive: false
 		});
-		surface.addEventListener("blur", () => travelKeys.clear(), { signal });
+		surface.addEventListener("blur", clearMovementKeys, { signal });
 		surface.addEventListener("pointermove", updatePointer, { signal });
 		surface.addEventListener("pointerenter", updateHover, { signal });
 		surface.addEventListener("pointerleave", clearHover, { signal });
@@ -32826,20 +32895,32 @@ void main() {
 		photoButton.addEventListener("click", () => fileInput.click(), { signal });
 		fileInput.addEventListener("change", changePhoto, { signal });
 		photoButton.disabled = false;
+		if (settingsButton && settingsDialog && closeSettings) {
+			settingsButton.addEventListener("click", () => {
+				clearMovementKeys();
+				cancelDrag();
+				settingsDialog.showModal();
+				settingsButton.setAttribute("aria-expanded", "true");
+			}, { signal });
+			closeSettings.addEventListener("click", () => settingsDialog.close(), { signal });
+			settingsDialog.addEventListener("close", () => {
+				settingsButton.setAttribute("aria-expanded", "false");
+				if (!surface.disabled) surface.focus({ preventScroll: true });
+			}, { signal });
+			settingsDialog.addEventListener("click", (event) => {
+				if (event.target !== settingsDialog) return;
+				const bounds = settingsDialog.getBoundingClientRect();
+				if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) settingsDialog.close();
+			}, { signal });
+		}
 		save.addEventListener("click", saveScene, { signal });
-		resetView?.addEventListener("click", () => {
-			travelKeys.clear();
-			stage.resetView();
-			clearHover();
-			requestDraw();
-			surface.focus({ preventScroll: true });
-		}, { signal });
+		resetView?.addEventListener("click", resetCamera, { signal });
 		marker.addEventListener("change", requestDraw, { signal });
-		panel.addEventListener("keydown", handleShortcut, { signal });
+		window.addEventListener("keydown", handleShortcut, { signal });
 		motionPreference.addEventListener("change", requestDraw, { signal });
-		window.addEventListener("keyup", stopTravel, { signal });
+		window.addEventListener("keyup", releaseMovementKey, { signal });
 		window.addEventListener("blur", () => {
-			travelKeys.clear();
+			clearMovementKeys();
 			cancelDrag();
 		}, { signal });
 		updateControls();
