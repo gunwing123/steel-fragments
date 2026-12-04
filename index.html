@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#141713" />
     <title>정서의 파편</title>
-    <link rel="stylesheet" href="./style.css?v=fb052e6638fc" />
+    <link rel="stylesheet" href="./style.css?v=ea9ab47fa180" />
   </head>
   <body>
     <main id="steel-study" class="steel-study" aria-labelledby="steel-title">
       <figure class="steel-figure">
         <button type="button" class="steel-surface" aria-label="사진을 눌러 새 크롬 만들기" aria-describedby="steel-instructions"
-          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Space Delete 0" disabled>
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Space Delete Control+Z 0" disabled>
           <canvas width="960" height="960" aria-hidden="true"></canvas>
         </button>
         <figcaption class="steel-caption">
@@ -20,7 +20,20 @@
         </figcaption>
       </figure>
       <header class="steel-header">
-        <h1 id="steel-title">정서의 파편</h1>
+        <div class="steel-heading">
+          <h1 id="steel-title">정서의 파편</h1>
+          <dl id="steel-instructions" class="steel-key-guide" aria-label="조작키">
+            <dt>방향키</dt><dd>카메라 이동</dd>
+            <dt>휠 버튼 + 드래그</dt><dd>시선 회전</dd>
+            <dt>휠</dt><dd>확대·축소</dd>
+            <dt>드래그</dt><dd>크롬 회전</dd>
+            <dt>Shift + 방향키·드래그</dt><dd>크롬 이동</dd>
+            <dt>클릭·Space</dt><dd>생성·고정</dd>
+            <dt>Delete</dt><dd>가리킨 크롬 삭제</dd>
+            <dt>Ctrl + Z</dt><dd>삭제 복원</dd>
+            <dt>0</dt><dd>보기 초기화</dd>
+          </dl>
+        </div>
         <button type="button" class="steel-open-settings" data-steel-action="settings" aria-haspopup="dialog"
           aria-controls="steel-settings-dialog" aria-expanded="false">설정</button>
       </header>
@@ -61,13 +74,8 @@
           <button type="button" data-steel-action="reset-view" disabled>보기 초기화</button>
         </div>
         <label class="steel-marker-label"><input class="steel-marker" type="checkbox" disabled /> 원점 표시</label>
-        <div id="steel-instructions">
-          <p><strong>방향키</strong>로 카메라를 이동합니다. <strong>휠</strong>을 돌려 확대·축소하고, 휠 버튼을 누른 채 드래그해 시선을 돌립니다. <strong>0</strong>으로 돌아갑니다.</p>
-          <p>크롬 위에서 <strong>드래그</strong>로 회전하고, <strong>Shift + 방향키</strong>나 <strong>Shift + 드래그</strong>로 옮깁니다. <strong>Delete</strong>를 누르면 가리킨 크롬이 사라집니다.</p>
-          <p>사진에서 <strong>클릭</strong>하거나 <strong>Space</strong>를 눌러 크롬을 만들고, 한 번 더 눌러 고정합니다.</p>
-        </div>
       </dialog>
     </main>
-    <script src="./app.js?v=97b1149e79df"></script>
+    <script src="./app.js?v=411f8ff16ac2"></script>
   </body>
 </html>

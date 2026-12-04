@@ -31779,8 +31779,7 @@ void main() {
 	//#endregion
 	//#region src/steel/steelCamera.js
 	var START_DEPTH = 1500;
-	var FORWARD_LIMIT = -1350;
-	var BACKWARD_LIMIT = 2350;
+	var INITIAL_FAR = 4500;
 	var PHOTO_DEPTH = -1800;
 	var MIN_ZOOM = .5;
 	var MAX_ZOOM = 4;
@@ -31788,7 +31787,7 @@ void main() {
 	var PITCH_LIMIT = MathUtils.degToRad(89);
 	var { clamp: clamp$1 } = MathUtils;
 	function createSteelCamera() {
-		const camera = new PerspectiveCamera(30, 1, 5, 4500);
+		const camera = new PerspectiveCamera(30, 1, 5, INITIAL_FAR);
 		const direction = new Vector3();
 		const right = new Vector3();
 		const local = new Vector3();
@@ -31807,6 +31806,7 @@ void main() {
 			top = 0;
 			camera.position.set(0, 0, START_DEPTH);
 			camera.rotation.set(0, 0, 0, "YXZ");
+			camera.far = INITIAL_FAR;
 			camera.updateMatrixWorld();
 			updateProjection();
 		}
@@ -31837,22 +31837,24 @@ void main() {
 			return direction.set((left + x / zoom - width / 2) / START_DEPTH, (height / 2 - top - y / zoom) / START_DEPTH, -1).applyQuaternion(camera.quaternion);
 		}
 		function travel(forward, sideways = 0) {
+			if (!forward && !sideways) return false;
 			const { position } = camera;
-			const center = directionAt(width / 2, height / 2);
-			const depthChange = center.z * forward;
-			if (Math.abs(depthChange) > 1e-9) {
-				const depth = clamp$1(position.z + depthChange, FORWARD_LIMIT, BACKWARD_LIMIT);
-				forward *= (depth - position.z) / depthChange;
+			position.addScaledVector(directionAt(width / 2, height / 2), forward);
+			position.addScaledVector(right.set(1, 0, 0).applyQuaternion(camera.quaternion), sideways);
+			const sceneDistance = position.length() + 3e3;
+			if (sceneDistance > camera.far) {
+				camera.far = sceneDistance * 2;
+				camera.updateProjectionMatrix();
 			}
-			const step = center.multiplyScalar(forward).addScaledVector(right.set(1, 0, 0).applyQuaternion(camera.quaternion), sideways);
-			const frame = photoFrame();
-			const x = clamp$1(position.x + step.x, -frame.width / 2, frame.width / 2);
-			const y = clamp$1(position.y + step.y, -frame.height / 2, frame.height / 2);
-			const z = clamp$1(position.z + step.z, FORWARD_LIMIT, BACKWARD_LIMIT);
-			if (x === position.x && y === position.y && z === position.z) return false;
-			position.set(x, y, z);
 			camera.updateMatrixWorld();
 			return true;
+		}
+		function pointAlong(ray, distance) {
+			return {
+				x: camera.position.x + ray.x * distance,
+				y: camera.position.y + ray.y * distance,
+				z: camera.position.z + ray.z * distance
+			};
 		}
 		function intersectionAt({ x, y }, z) {
 			const ray = directionAt(x, y);
@@ -31860,11 +31862,7 @@ void main() {
 			const distance = (z - camera.position.z) / ray.z;
 			if (distance < camera.near || distance > camera.far) return null;
 			return {
-				origin: {
-					x: camera.position.x + ray.x * distance,
-					y: camera.position.y + ray.y * distance,
-					z
-				},
+				origin: pointAlong(ray, distance),
 				distance
 			};
 		}
@@ -31878,12 +31876,18 @@ void main() {
 			};
 		}
 		function placementAt(point, layer) {
+			const photo = photoIntersection(point);
+			if (!photo) return null;
 			const depth = Math.min(layer, camera.position.z - 245);
-			const placement = intersectionAt(point, depth);
-			if (!placement) return null;
-			return {
+			const placement = depth > PHOTO_DEPTH ? intersectionAt(point, depth) : null;
+			if (placement) return {
 				origin: placement.origin,
 				scale: depth < 0 ? placement.distance / START_DEPTH : 1
+			};
+			const distance = (camera.near + photo.distance) / 2;
+			return {
+				origin: pointAlong(directionAt(point.x, point.y), distance),
+				scale: distance / START_DEPTH
 			};
 		}
 		function photoFrame() {
@@ -31894,10 +31898,12 @@ void main() {
 				depth: PHOTO_DEPTH
 			};
 		}
-		function hitsPhoto(point) {
+		function photoIntersection(point) {
+			if (camera.position.z <= PHOTO_DEPTH) return null;
 			const frame = photoFrame();
 			const hit = intersectionAt(point, frame.depth);
-			return Boolean(hit && Math.abs(hit.origin.x) <= frame.width / 2 && Math.abs(hit.origin.y) <= frame.height / 2);
+			if (!hit || Math.abs(hit.origin.x) > frame.width / 2 || Math.abs(hit.origin.y) > frame.height / 2) return null;
+			return hit;
 		}
 		function screenOffset(position, dx, dy) {
 			local.copy(position).applyMatrix4(camera.matrixWorldInverse);
@@ -31914,7 +31920,7 @@ void main() {
 			screenAt,
 			placementAt,
 			photoFrame,
-			hitsPhoto,
+			hitsPhoto: (point) => Boolean(photoIntersection(point)),
 			screenOffset
 		};
 	}
@@ -32354,6 +32360,7 @@ void main() {
 		const sphere = new SphereGeometry(1, 20, 14);
 		sphere.deleteAttribute("uv");
 		const pieces = [];
+		const deletedPieces = [];
 		const axis = new Vector3();
 		const turn = new Quaternion();
 		const targetLean = new Quaternion();
@@ -32366,7 +32373,9 @@ void main() {
 		let backdrop = null;
 		function clear() {
 			for (const piece of pieces) disposeChromeMesh(piece, sphere);
+			for (const { piece } of deletedPieces) disposeChromeMesh(piece, sphere);
 			pieces.length = 0;
+			deletedPieces.length = 0;
 			placedCount = 0;
 			if (backdrop) {
 				backdrop.removeFromParent();
@@ -32407,8 +32416,20 @@ void main() {
 		function remove(piece) {
 			const index = pieces.indexOf(piece);
 			if (index < 0) return false;
-			disposeChromeMesh(piece, sphere);
+			piece.root.removeFromParent();
 			pieces.splice(index, 1);
+			deletedPieces.push({
+				piece,
+				index
+			});
+			return true;
+		}
+		function undoDelete() {
+			const entry = deletedPieces.pop();
+			if (!entry) return false;
+			const { piece, index } = entry;
+			world.add(piece.root);
+			pieces.splice(index, 0, piece);
 			return true;
 		}
 		function position(piece) {
@@ -32470,6 +32491,7 @@ void main() {
 			resize,
 			add,
 			remove,
+			undoDelete,
 			position,
 			pick,
 			rotate,
@@ -32827,13 +32849,13 @@ void main() {
 				stage.freeze(growing);
 				growing = null;
 				status.textContent = "";
-			} else if (stage.hitsPhoto(origin)) {
+			} else {
 				growing = stage.add(origin, readSettings());
 				if (!growing) return;
 				startedAt = performance.now();
 				if (motionPreference.matches) stage.update(growing, 0, true);
 				status.textContent = "";
-			} else return;
+			}
 			updateControls();
 			requestDraw();
 		}
@@ -32841,12 +32863,21 @@ void main() {
 			if (!pointer || pressed || !stage.pieces.length) return;
 			const piece = stage.pick(pointer, { allowOrigin: false });
 			if (!piece || !stage.remove(piece)) return;
-			if (piece === growing) growing = null;
+			if (piece === growing) {
+				stage.freeze(piece);
+				growing = null;
+			}
 			if (piece === movingChrome) {
 				chromeKeys.clear();
 				movingChrome = null;
 			}
 			refreshHover();
+			updateControls();
+			requestDraw();
+		}
+		function undoChromeDeletion() {
+			if (!stage.undoDelete()) return;
+			if (!pressed) refreshHover();
 			updateControls();
 			requestDraw();
 		}
@@ -32893,10 +32924,18 @@ void main() {
 		}
 		function handleShortcut(event) {
 			const { target } = event;
-			if (!photo || settingsDialog?.open || !(target instanceof Element) || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+			if (!photo || settingsDialog?.open || !(target instanceof Element) || event.defaultPrevented || event.altKey || event.metaKey) return;
 			const key = event.key.toLowerCase();
 			const overPhoto = pointer && (target === document.body || target === document.documentElement);
-			if (stage && (target === surface || overPhoto)) {
+			const artworkActive = stage && (target === surface || overPhoto);
+			if (event.ctrlKey) {
+				if (artworkActive && !event.shiftKey && (key === "z" || event.code === "KeyZ")) {
+					event.preventDefault();
+					if (!event.repeat) undoChromeDeletion();
+				}
+				return;
+			}
+			if (artworkActive) {
 				const direction = ARROW_DIRECTIONS[key];
 				if (direction) {
 					event.preventDefault();
