@@ -1,34 +1,34 @@
 # 정서의 파편
 
-안개 낀 바다 위로 크롬이 자라는 인터랙티브 작품입니다. 사진을 한 번 누르면 그 자리에서 가지와 고리가 이어지고, 다시 누르면 그 순간이 고정됩니다. 고정한 뒤에도 마우스를 올리면 반사와 흔들림을 볼 수 있습니다. 사진을 바꾸거나 현재 장면을 JPG로 저장할 수 있습니다.
+안개 낀 바다 위에 금속 가지가 자라는 3D 인터랙티브 작품입니다. 크기, Node, Leaf, 색을 정하고 사진을 눌러 크롬을 만듭니다. 두 번째 클릭으로 성장을 고정한 뒤 새로운 설정으로 다음 크롬을 더할 수 있습니다.
 
 [작품 열기](https://gunwing123.github.io/steel-fragments/)
+
+## 조작
+
+- **Node**는 가지가 갈라지는 지점 수이고, **Leaf**는 끝이 열린 가지 수입니다.
+- 드래그하면 그 크롬의 앞면, 옆면, 뒷면을 볼 수 있습니다. **Shift + 드래그**로 위치를 옮깁니다.
+- **사진 바꾸기**로 내 사진을 열고, **JPG 저장**으로 현재 장면을 저장합니다.
 
 ## 코드 구성
 
 | 파일 | 역할 |
 | --- | --- |
-| [index.html](index.html) | 사진을 띄우는 캔버스와 조작 버튼을 배치합니다. |
-| [app.js](app.js) | 베지어 곡선으로 크롬을 그리며 클릭, 마우스 반응, 사진 선택, JPG 저장을 처리합니다. |
+| [index.html](index.html) | 설정 패널과 작품을 띄우는 캔버스를 배치합니다. |
+| [app.js](app.js) | 3D 곡면, 금속 반사, 클릭과 드래그, 사진과 JPG 저장을 처리합니다. |
 | [style.css](style.css) | 화면 크기와 사진 비율에 맞춰 작품을 배치합니다. |
 
-## 클릭과 고정
+새 조각을 만들 때 입력값을 읽어 그 조각에 적용합니다.
 
 ```js
-surface.addEventListener('click', (event) => {
-  if (!photo) return
-  if (scene && !frozenFrame) {
-    freezeScene()
-  } else {
-    startScene(event.detail ? canvasPoint(event) : previousOrigin())
-  }
-}, { signal })
+growing = stage.add(origin, readSettings())
+startedAt = performance.now()
 ```
 
-## 금속 반사
+드래그 방향과 거리로 선택한 조각을 3D 공간에서 회전시킵니다.
 
 ```js
-const rim = 0.70 + 0.30 * Math.min(1, edge[i] / rimWidth)
-frontTones[i] = reflectionAt(front) * rim
-tiltTones[i] = reflectionAt(shifted) * rim
+axis.set(dy / distance, dx / distance, 0)
+turn.setFromAxisAngle(axis, distance * 0.012)
+piece.root.quaternion.premultiply(turn).normalize()
 ```

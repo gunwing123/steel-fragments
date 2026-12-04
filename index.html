@@ -18,9 +18,33 @@
             <button type="button" data-steel-action="save" aria-keyshortcuts="S" disabled>JPG 저장</button>
           </div>
         </header>
-        <p id="steel-instructions">사진을 누르면 크롬이 자라고, 다시 누르면 성장이 멈춥니다. 고정된 크롬은 마우스를 올리면 살짝 흔들립니다.</p>
+        <p id="steel-instructions">사진을 누르면 성장하고, 다시 누르면 고정됩니다. 크롬을 드래그해 돌리고, Shift + 드래그로 옮기세요.</p>
+        <fieldset class="steel-settings" disabled>
+          <legend>다음 크롬 설정</legend>
+          <div class="steel-parameters">
+            <label class="steel-size">
+              <span>크기 <output id="steel-size-value" for="steel-size">100%</output></span>
+              <input id="steel-size" type="range" min="25" max="165" value="100" />
+            </label>
+            <label>
+              <span>Node <small>갈라지는 점</small></span>
+              <input id="steel-nodes" type="number" min="1" max="8" step="1" value="4" inputmode="numeric" />
+            </label>
+            <label>
+              <span>Leaf <small>끝가지</small></span>
+              <input id="steel-leaves" type="number" min="0" max="18" step="1" value="7" inputmode="numeric" />
+            </label>
+            <label>
+              <span>색상</span>
+              <span class="steel-color-control">
+                <input id="steel-color" type="color" value="#d8e1e7" />
+                <output id="steel-color-value" for="steel-color">#D8E1E7</output>
+              </span>
+            </label>
+          </div>
+        </fieldset>
         <figure class="steel-figure">
-          <button type="button" class="steel-surface" aria-label="사진을 눌러 시작" aria-describedby="steel-instructions" disabled>
+          <button type="button" class="steel-surface" aria-label="사진을 눌러 새 크롬 만들기" aria-describedby="steel-instructions" disabled>
             <canvas width="960" height="960" aria-hidden="true"></canvas>
           </button>
           <figcaption class="steel-caption">
