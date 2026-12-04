@@ -36,7 +36,8 @@ body { margin: 0; overflow: hidden; }
   border: 0;
   background: #171b17;
   cursor: crosshair;
-  touch-action: manipulation;
+  touch-action: pinch-zoom;
+  -webkit-touch-callout: none;
 }
 
 .steel-surface canvas {

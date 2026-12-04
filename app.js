@@ -32336,7 +32336,7 @@ void main() {
 		}
 	}
 	function updateChromeMesh(chrome, elapsed, reduced) {
-		const expansion = reduced ? 1 : 1 - .25 * Math.exp(-elapsed / 2800) - .05 / (1 + elapsed / 8500);
+		const expansion = reduced ? 1 : 1 - .75 * Math.exp(-elapsed / 2300) - .05 / (1 + elapsed / 8500);
 		chrome.body.scale.setScalar(chrome.scale * expansion);
 		for (const stroke of chrome.strokes) {
 			const progress = reduced ? 1 : chromeProgress(elapsed, stroke);
@@ -32538,17 +32538,15 @@ void main() {
 			pieces.push(piece);
 			return piece;
 		}
-		function remove(piece, { remember = true } = {}) {
+		function remove(piece) {
 			const index = pieces.indexOf(piece);
 			if (index < 0) return false;
 			pieces.splice(index, 1);
-			if (remember) {
-				piece.root.removeFromParent();
-				deletedPieces.push({
-					piece,
-					index
-				});
-			} else disposeChromeMesh(piece, sphere);
+			piece.root.removeFromParent();
+			deletedPieces.push({
+				piece,
+				index
+			});
 			return true;
 		}
 		function undoDelete() {
@@ -32559,16 +32557,15 @@ void main() {
 			pieces.splice(index, 0, piece);
 			return true;
 		}
-		function snapshot(unconfirmedPiece) {
-			const confirmedPieces = pieces.filter((piece) => piece !== unconfirmedPiece);
+		function snapshot() {
 			return {
 				photoDepth: view.photoFrame().depth,
-				pieces: confirmedPieces.map((piece) => snapshotChromeMesh(piece, sphere)),
+				pieces: pieces.map((piece) => snapshotChromeMesh(piece, sphere)),
 				deleted: deletedPieces.map(({ piece, index }) => ({
 					piece: snapshotChromeMesh(piece, sphere),
 					index
 				})),
-				placedCount: confirmedPieces.length + deletedPieces.length,
+				placedCount: pieces.length + deletedPieces.length,
 				camera: view.snapshot()
 			};
 		}
@@ -32874,6 +32871,7 @@ void main() {
 	//#region src/steel/steelStudy.js
 	var LOGICAL_EDGE = 960;
 	var DRAG_THRESHOLD = 4;
+	var HOLD_DRIFT_THRESHOLD = 12;
 	var HOLD_DELAY = 180;
 	var THICKNESS_STEPS = 16;
 	var { distance: DISTANCE_LIMITS } = CHROME_CONTROLS;
@@ -33089,7 +33087,7 @@ void main() {
 					blob: photo.blob,
 					name: photo.name
 				},
-				scene: stage.snapshot(pressed?.created),
+				scene: stage.snapshot(),
 				settings: readSettings(),
 				markerVisible: marker.checked
 			};
@@ -33121,7 +33119,7 @@ void main() {
 			const tilting = stage?.animateTilt(autoTilt ? hovered : null, autoTilt ? pointer : null, now, elapsed);
 			paint(now);
 			lastDrawAt = now;
-			if (growing && growing !== pressed?.created || traveling) queueAutosave();
+			if (growing || traveling) queueAutosave();
 			if (growing || tilting || traveling) requestDraw();
 		}
 		function setPhoto(image, name, blob, savedScene = null) {
@@ -33305,25 +33303,17 @@ void main() {
 				}
 			}, HOLD_DELAY);
 		}
-		function cancelHold(gesture) {
-			clearTimeout(gesture.holdTimer);
-			if (!gesture.created) return;
-			stage.remove(gesture.created, { remember: false });
-			growing = null;
-			gesture.created = null;
-			updateControls();
-			requestDraw();
-		}
 		function updatePointer(event) {
 			if (!pressed) {
 				updateHover(event);
 				return;
 			}
-			if (event.pointerId !== pressed.id) return;
+			if (event.pointerId !== pressed.id || pressed.created) return;
 			if (!pressed.moved) {
-				if (Math.hypot(event.clientX - pressed.startX, event.clientY - pressed.startY) < DRAG_THRESHOLD) return;
+				const threshold = pressed.holdTimer !== null && !pressed.piece ? HOLD_DRIFT_THRESHOLD : DRAG_THRESHOLD;
+				if (Math.hypot(event.clientX - pressed.startX, event.clientY - pressed.startY) < threshold) return;
 				pressed.moved = true;
-				cancelHold(pressed);
+				clearTimeout(pressed.holdTimer);
 			}
 			const { piece, turningCamera } = pressed;
 			if (!turningCamera && !piece) return;
@@ -33340,18 +33330,14 @@ void main() {
 			requestDraw();
 			queueAutosave();
 		}
-		function finishDrag(event) {
-			if (pressed?.id !== event.pointerId) return;
-			const gesture = pressed;
+		function endGesture(gesture) {
 			clearTimeout(gesture.holdTimer);
 			const now = performance.now();
 			pointerHold = now - gesture.downAt;
 			const changed = gesture.moved && (gesture.turningCamera || gesture.piece);
 			ignoreClick = !gesture.turningCamera && (gesture.moved || Boolean(gesture.created));
 			pressed = null;
-			if (surface.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
-			delete surface.dataset.tool;
-			updateHover(event);
+			if (surface.hasPointerCapture(gesture.id)) surface.releasePointerCapture(gesture.id);
 			if (gesture.created) {
 				stage.setThickness(gesture.created, thicknessFromHold(pointerHold));
 				stage.update(gesture.created, now - startedAt, motionPreference.matches);
@@ -33359,15 +33345,23 @@ void main() {
 			}
 			if (changed || gesture.created) saveNow();
 		}
+		function finishDrag(event) {
+			if (pressed?.id !== event.pointerId) return;
+			endGesture(pressed);
+			delete surface.dataset.tool;
+			updateHover(event);
+		}
 		function cancelDrag(event) {
 			if (event && pressed?.id !== event.pointerId) return;
-			const gesture = pressed;
-			pressed = null;
-			if (gesture) {
-				cancelHold(gesture);
-				if (surface.hasPointerCapture(gesture.id)) surface.releasePointerCapture(gesture.id);
+			if (pressed) {
+				endGesture(pressed);
+				ignoreClick = true;
 			}
 			clearHover();
+		}
+		function saveBeforeLeaving() {
+			cancelDrag();
+			flushAutosave();
 		}
 		function preventMiddleClick(event) {
 			if (event.button === 1) event.preventDefault();
@@ -33493,7 +33487,7 @@ void main() {
 			requestDraw();
 		}
 		function pickDistanceTarget(event) {
-			if (pressed) {
+			if (pressed || event.pointerType === "touch") {
 				event.preventDefault();
 				return;
 			}
@@ -33586,12 +33580,13 @@ void main() {
 		surface.addEventListener("contextmenu", pickDistanceTarget, { signal });
 		surface.addEventListener("click", (event) => {
 			if (!photo || !stage || event.button !== 0) return;
-			if (event.detail && ignoreClick) {
+			const fromPointer = Boolean(event.detail || event.pointerType);
+			if (fromPointer && ignoreClick) {
 				ignoreClick = false;
 				return;
 			}
-			const point = event.detail ? photoPoint(event) : defaultOrigin();
-			if (insidePhoto(point)) toggleGrowth(point, event.detail ? pointerHold : 0);
+			const point = fromPointer ? photoPoint(event) : defaultOrigin();
+			if (insidePhoto(point)) toggleGrowth(point, fromPointer ? pointerHold : 0);
 		}, { signal });
 		size.addEventListener("input", () => {
 			sizeValue.value = `${size.value}%`;
@@ -33643,9 +33638,9 @@ void main() {
 			cancelDrag();
 		}, { signal });
 		document.addEventListener("visibilitychange", () => {
-			if (document.visibilityState === "hidden") flushAutosave();
+			if (document.visibilityState === "hidden") saveBeforeLeaving();
 		}, { signal });
-		window.addEventListener("pagehide", flushAutosave, { signal });
+		window.addEventListener("pagehide", saveBeforeLeaving, { signal });
 		updateControls();
 		async function loadDefaultPhoto() {
 			try {
@@ -33700,8 +33695,7 @@ void main() {
 		}
 		initializeWork();
 		return () => {
-			cancelDrag();
-			flushAutosave();
+			saveBeforeLeaving();
 			events.abort();
 			if (frameId !== null) cancelAnimationFrame(frameId);
 			storage?.close();
