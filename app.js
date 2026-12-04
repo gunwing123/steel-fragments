@@ -1215,6 +1215,7 @@ THE SOFTWARE.
 		"fe",
 		"ff"
 	];
+	var _seed = 1234567;
 	var DEG2RAD = Math.PI / 180;
 	var RAD2DEG = 180 / Math.PI;
 	/**
@@ -1238,7 +1239,7 @@ THE SOFTWARE.
 	* @param {number} max - The max value.
 	* @return {number} The clamped value.
 	*/
-	function clamp$1(value, min, max) {
+	function clamp$2(value, min, max) {
 		return Math.max(min, Math.min(max, value));
 	}
 	/**
@@ -1253,6 +1254,33 @@ THE SOFTWARE.
 		return (n % m + m) % m;
 	}
 	/**
+	* Performs a linear mapping from range `<a1, a2>` to range `<b1, b2>`
+	* for the given value. `a2` must be greater than `a1`.
+	*
+	* @param {number} x - The value to be mapped.
+	* @param {number} a1 - Minimum value for range A.
+	* @param {number} a2 - Maximum value for range A.
+	* @param {number} b1 - Minimum value for range B.
+	* @param {number} b2 - Maximum value for range B.
+	* @return {number} The mapped value.
+	*/
+	function mapLinear(x, a1, a2, b1, b2) {
+		return b1 + (x - a1) * (b2 - b1) / (a2 - a1);
+	}
+	/**
+	* Returns the percentage in the closed interval `[0, 1]` of the given value
+	* between the start and end point.
+	*
+	* @param {number} x - The start point
+	* @param {number} y - The end point.
+	* @param {number} value - A value between start and end.
+	* @return {number} The interpolation factor.
+	*/
+	function inverseLerp(x, y, value) {
+		if (x !== y) return (value - x) / (y - x);
+		else return 0;
+	}
+	/**
 	* Returns a value linearly interpolated from two known points based on the given interval -
 	* `t = 0` will return `x` and `t = 1` will return `y`.
 	*
@@ -1263,6 +1291,197 @@ THE SOFTWARE.
 	*/
 	function lerp(x, y, t) {
 		return (1 - t) * x + t * y;
+	}
+	/**
+	* Smoothly interpolate a number from `x` to `y` in  a spring-like manner using a delta
+	* time to maintain frame rate independent movement. For details, see
+	* [Frame rate independent damping using lerp](http://www.rorydriscoll.com/2016/03/07/frame-rate-independent-damping-using-lerp/).
+	*
+	* @param {number} x - The current point.
+	* @param {number} y - The target point.
+	* @param {number} lambda - A higher lambda value will make the movement more sudden,
+	* and a lower value will make the movement more gradual.
+	* @param {number} dt - Delta time in seconds.
+	* @return {number} The interpolated value.
+	*/
+	function damp(x, y, lambda, dt) {
+		return lerp(x, y, 1 - Math.exp(-lambda * dt));
+	}
+	/**
+	* Returns a value that alternates between `0` and the given `length` parameter.
+	*
+	* @param {number} x - The value to pingpong.
+	* @param {number} [length=1] - The positive value the function will pingpong to.
+	* @return {number} The alternated value.
+	*/
+	function pingpong(x, length = 1) {
+		return length - Math.abs(euclideanModulo(x, length * 2) - length);
+	}
+	/**
+	* Returns a value in the range `[0,1]` that represents the percentage that `x` has
+	* moved between `min` and `max`, but smoothed or slowed down the closer `x` is to
+	* the `min` and `max`.
+	*
+	* See [Smoothstep](http://en.wikipedia.org/wiki/Smoothstep) for more details.
+	*
+	* @param {number} x - The value to evaluate based on its position between `min` and `max`.
+	* @param {number} min - The min value. Any `x` value below `min` will be `0`. `min` must be lower than `max`.
+	* @param {number} max - The max value. Any `x` value above `max` will be `1`. `max` must be greater than `min`.
+	* @return {number} The alternated value.
+	*/
+	function smoothstep(x, min, max) {
+		if (x <= min) return 0;
+		if (x >= max) return 1;
+		x = (x - min) / (max - min);
+		return x * x * (3 - 2 * x);
+	}
+	/**
+	* A [variation on smoothstep](https://en.wikipedia.org/wiki/Smoothstep#Variations)
+	* that has zero 1st and 2nd order derivatives at `x=0` and `x=1`.
+	*
+	* @param {number} x - The value to evaluate based on its position between `min` and `max`.
+	* @param {number} min - The min value. Any `x` value below `min` will be `0`. `min` must be lower than `max`.
+	* @param {number} max - The max value. Any `x` value above `max` will be `1`. `max` must be greater than `min`.
+	* @return {number} The alternated value.
+	*/
+	function smootherstep(x, min, max) {
+		if (x <= min) return 0;
+		if (x >= max) return 1;
+		x = (x - min) / (max - min);
+		return x * x * x * (x * (x * 6 - 15) + 10);
+	}
+	/**
+	* Returns a random integer from `<low, high>` interval.
+	*
+	* @param {number} low - The lower value boundary.
+	* @param {number} high - The upper value boundary
+	* @return {number} A random integer.
+	*/
+	function randInt(low, high) {
+		return low + Math.floor(Math.random() * (high - low + 1));
+	}
+	/**
+	* Returns a random float from `<low, high>` interval.
+	*
+	* @param {number} low - The lower value boundary.
+	* @param {number} high - The upper value boundary
+	* @return {number} A random float.
+	*/
+	function randFloat(low, high) {
+		return low + Math.random() * (high - low);
+	}
+	/**
+	* Returns a random integer from `<-range/2, range/2>` interval.
+	*
+	* @param {number} range - Defines the value range.
+	* @return {number} A random float.
+	*/
+	function randFloatSpread(range) {
+		return range * (.5 - Math.random());
+	}
+	/**
+	* Returns a deterministic pseudo-random float in the interval `[0, 1]`.
+	*
+	* @param {number} [s] - The integer seed.
+	* @return {number} A random float.
+	*/
+	function seededRandom(s) {
+		if (s !== void 0) _seed = s;
+		let t = _seed += 1831565813;
+		t = Math.imul(t ^ t >>> 15, t | 1);
+		t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+		return ((t ^ t >>> 14) >>> 0) / 4294967296;
+	}
+	/**
+	* Converts degrees to radians.
+	*
+	* @param {number} degrees - A value in degrees.
+	* @return {number} The converted value in radians.
+	*/
+	function degToRad(degrees) {
+		return degrees * DEG2RAD;
+	}
+	/**
+	* Converts radians to degrees.
+	*
+	* @param {number} radians - A value in radians.
+	* @return {number} The converted value in degrees.
+	*/
+	function radToDeg(radians) {
+		return radians * RAD2DEG;
+	}
+	/**
+	* Returns `true` if the given integer is a power of two.
+	*
+	* @param {number} value - The value to check.
+	* @return {boolean} Whether the given integer is a power of two or not.
+	*/
+	function isPowerOfTwo(value) {
+		return value > 0 && Number.isInteger(value) && 2 ** Math.round(Math.log2(value)) === value;
+	}
+	/**
+	* Returns the smallest power of two that is greater than or equal to the given number.
+	*
+	* @param {number} value - The value to find a POT for. Must be greater than `0`.
+	* @return {number} The smallest power of two that is greater than or equal to the given number.
+	*/
+	function ceilPowerOfTwo(value) {
+		return Math.pow(2, Math.ceil(Math.log(value) / Math.LN2));
+	}
+	/**
+	* Returns the largest power of two that is less than or equal to the given number.
+	*
+	* @param {number} value - The value to find a POT for. Must be greater than `0`.
+	* @return {number} The largest power of two that is less than or equal to the given number.
+	*/
+	function floorPowerOfTwo(value) {
+		return Math.pow(2, Math.floor(Math.log(value) / Math.LN2));
+	}
+	/**
+	* Sets the given quaternion from the [Intrinsic Proper Euler Angles](https://en.wikipedia.org/wiki/Euler_angles)
+	* defined by the given angles and order.
+	*
+	* Rotations are applied to the axes in the order specified by order:
+	* rotation by angle `a` is applied first, then by angle `b`, then by angle `c`.
+	*
+	* @param {Quaternion} q - The quaternion to set.
+	* @param {number} a - The rotation applied to the first axis, in radians.
+	* @param {number} b - The rotation applied to the second axis, in radians.
+	* @param {number} c - The rotation applied to the third axis, in radians.
+	* @param {('XYX'|'XZX'|'YXY'|'YZY'|'ZXZ'|'ZYZ')} order - A string specifying the axes order.
+	*/
+	function setQuaternionFromProperEuler(q, a, b, c, order) {
+		const cos = Math.cos;
+		const sin = Math.sin;
+		const c2 = cos(b / 2);
+		const s2 = sin(b / 2);
+		const c13 = cos((a + c) / 2);
+		const s13 = sin((a + c) / 2);
+		const c1_3 = cos((a - c) / 2);
+		const s1_3 = sin((a - c) / 2);
+		const c3_1 = cos((c - a) / 2);
+		const s3_1 = sin((c - a) / 2);
+		switch (order) {
+			case "XYX":
+				q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
+				break;
+			case "YZY":
+				q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
+				break;
+			case "ZXZ":
+				q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
+				break;
+			case "XZX":
+				q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
+				break;
+			case "YXY":
+				q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
+				break;
+			case "ZYZ":
+				q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
+				break;
+			default: warn("MathUtils: .setQuaternionFromProperEuler() encountered an unknown order: " + order);
+		}
 	}
 	/**
 	* Denormalizes the given value according to the given typed array.
@@ -1304,6 +1523,255 @@ THE SOFTWARE.
 			default: throw new Error("THREE.MathUtils: Invalid component type.");
 		}
 	}
+	/**
+	* @class
+	* @classdesc A collection of math utility functions.
+	* @hideconstructor
+	*/
+	var MathUtils = {
+		DEG2RAD,
+		RAD2DEG,
+		/**
+		* Generate a [UUID](https://en.wikipedia.org/wiki/Universally_unique_identifier)
+		* (universally unique identifier).
+		*
+		* @static
+		* @method
+		* @return {string} The UUID.
+		*/
+		generateUUID,
+		/**
+		* Clamps the given value between min and max.
+		*
+		* @static
+		* @method
+		* @param {number} value - The value to clamp.
+		* @param {number} min - The min value.
+		* @param {number} max - The max value.
+		* @return {number} The clamped value.
+		*/
+		clamp: clamp$2,
+		/**
+		* Computes the Euclidean modulo of the given parameters that
+		* is `( ( n % m ) + m ) % m`.
+		*
+		* @static
+		* @method
+		* @param {number} n - The first parameter.
+		* @param {number} m - The second parameter.
+		* @return {number} The Euclidean modulo.
+		*/
+		euclideanModulo,
+		/**
+		* Performs a linear mapping from range `<a1, a2>` to range `<b1, b2>`
+		* for the given value.
+		*
+		* @static
+		* @method
+		* @param {number} x - The value to be mapped.
+		* @param {number} a1 - Minimum value for range A.
+		* @param {number} a2 - Maximum value for range A.
+		* @param {number} b1 - Minimum value for range B.
+		* @param {number} b2 - Maximum value for range B.
+		* @return {number} The mapped value.
+		*/
+		mapLinear,
+		/**
+		* Returns the percentage in the closed interval `[0, 1]` of the given value
+		* between the start and end point.
+		*
+		* @static
+		* @method
+		* @param {number} x - The start point
+		* @param {number} y - The end point.
+		* @param {number} value - A value between start and end.
+		* @return {number} The interpolation factor.
+		*/
+		inverseLerp,
+		/**
+		* Returns a value linearly interpolated from two known points based on the given interval -
+		* `t = 0` will return `x` and `t = 1` will return `y`.
+		*
+		* @static
+		* @method
+		* @param {number} x - The start point
+		* @param {number} y - The end point.
+		* @param {number} t - The interpolation factor in the closed interval `[0, 1]`.
+		* @return {number} The interpolated value.
+		*/
+		lerp,
+		/**
+		* Smoothly interpolate a number from `x` to `y` in  a spring-like manner using a delta
+		* time to maintain frame rate independent movement. For details, see
+		* [Frame rate independent damping using lerp](http://www.rorydriscoll.com/2016/03/07/frame-rate-independent-damping-using-lerp/).
+		*
+		* @static
+		* @method
+		* @param {number} x - The current point.
+		* @param {number} y - The target point.
+		* @param {number} lambda - A higher lambda value will make the movement more sudden,
+		* and a lower value will make the movement more gradual.
+		* @param {number} dt - Delta time in seconds.
+		* @return {number} The interpolated value.
+		*/
+		damp,
+		/**
+		* Returns a value that alternates between `0` and the given `length` parameter.
+		*
+		* @static
+		* @method
+		* @param {number} x - The value to pingpong.
+		* @param {number} [length=1] - The positive value the function will pingpong to.
+		* @return {number} The alternated value.
+		*/
+		pingpong,
+		/**
+		* Returns a value in the range `[0,1]` that represents the percentage that `x` has
+		* moved between `min` and `max`, but smoothed or slowed down the closer `x` is to
+		* the `min` and `max`.
+		*
+		* See [Smoothstep](http://en.wikipedia.org/wiki/Smoothstep) for more details.
+		*
+		* @static
+		* @method
+		* @param {number} x - The value to evaluate based on its position between min and max.
+		* @param {number} min - The min value. Any x value below min will be `0`.
+		* @param {number} max - The max value. Any x value above max will be `1`.
+		* @return {number} The alternated value.
+		*/
+		smoothstep,
+		/**
+		* A [variation on smoothstep](https://en.wikipedia.org/wiki/Smoothstep#Variations)
+		* that has zero 1st and 2nd order derivatives at x=0 and x=1.
+		*
+		* @static
+		* @method
+		* @param {number} x - The value to evaluate based on its position between min and max.
+		* @param {number} min - The min value. Any x value below min will be `0`.
+		* @param {number} max - The max value. Any x value above max will be `1`.
+		* @return {number} The alternated value.
+		*/
+		smootherstep,
+		/**
+		* Returns a random integer from `<low, high>` interval.
+		*
+		* @static
+		* @method
+		* @param {number} low - The lower value boundary.
+		* @param {number} high - The upper value boundary
+		* @return {number} A random integer.
+		*/
+		randInt,
+		/**
+		* Returns a random float from `<low, high>` interval.
+		*
+		* @static
+		* @method
+		* @param {number} low - The lower value boundary.
+		* @param {number} high - The upper value boundary
+		* @return {number} A random float.
+		*/
+		randFloat,
+		/**
+		* Returns a random integer from `<-range/2, range/2>` interval.
+		*
+		* @static
+		* @method
+		* @param {number} range - Defines the value range.
+		* @return {number} A random float.
+		*/
+		randFloatSpread,
+		/**
+		* Returns a deterministic pseudo-random float in the interval `[0, 1]`.
+		*
+		* @static
+		* @method
+		* @param {number} [s] - The integer seed.
+		* @return {number} A random float.
+		*/
+		seededRandom,
+		/**
+		* Converts degrees to radians.
+		*
+		* @static
+		* @method
+		* @param {number} degrees - A value in degrees.
+		* @return {number} The converted value in radians.
+		*/
+		degToRad,
+		/**
+		* Converts radians to degrees.
+		*
+		* @static
+		* @method
+		* @param {number} radians - A value in radians.
+		* @return {number} The converted value in degrees.
+		*/
+		radToDeg,
+		/**
+		* Returns `true` if the given number is a power of two.
+		*
+		* @static
+		* @method
+		* @param {number} value - The value to check.
+		* @return {boolean} Whether the given number is a power of two or not.
+		*/
+		isPowerOfTwo,
+		/**
+		* Returns the smallest power of two that is greater than or equal to the given number.
+		*
+		* @static
+		* @method
+		* @param {number} value - The value to find a POT for.
+		* @return {number} The smallest power of two that is greater than or equal to the given number.
+		*/
+		ceilPowerOfTwo,
+		/**
+		* Returns the largest power of two that is less than or equal to the given number.
+		*
+		* @static
+		* @method
+		* @param {number} value - The value to find a POT for.
+		* @return {number} The largest power of two that is less than or equal to the given number.
+		*/
+		floorPowerOfTwo,
+		/**
+		* Sets the given quaternion from the [Intrinsic Proper Euler Angles](https://en.wikipedia.org/wiki/Euler_angles)
+		* defined by the given angles and order.
+		*
+		* Rotations are applied to the axes in the order specified by order:
+		* rotation by angle `a` is applied first, then by angle `b`, then by angle `c`.
+		*
+		* @static
+		* @method
+		* @param {Quaternion} q - The quaternion to set.
+		* @param {number} a - The rotation applied to the first axis, in radians.
+		* @param {number} b - The rotation applied to the second axis, in radians.
+		* @param {number} c - The rotation applied to the third axis, in radians.
+		* @param {('XYX'|'XZX'|'YXY'|'YZY'|'ZXZ'|'ZYZ')} order - A string specifying the axes order.
+		*/
+		setQuaternionFromProperEuler,
+		/**
+		* Normalizes the given value according to the given typed array.
+		*
+		* @static
+		* @method
+		* @param {number} value - The float value in the range `[0,1]` to normalize.
+		* @param {TypedArray} array - The typed array that defines the data type of the value.
+		* @return {number} The normalize value.
+		*/
+		normalize,
+		/**
+		* Denormalizes the given value according to the given typed array.
+		*
+		* @static
+		* @method
+		* @param {number} value - The value to denormalize.
+		* @param {TypedArray} array - The typed array that defines the data type of the value.
+		* @return {number} The denormalize (float) value in the range `[0,1]`.
+		*/
+		denormalize
+	};
 	/**
 	* Class representing a 2D vector. A 2D vector is an ordered pair of numbers
 	* (labeled x and y), which can be used to represent a number of things, such as:
@@ -1647,8 +2115,8 @@ THE SOFTWARE.
 		* @return {Vector2} A reference to this vector.
 		*/
 		clamp(min, max) {
-			this.x = clamp$1(this.x, min.x, max.x);
-			this.y = clamp$1(this.y, min.y, max.y);
+			this.x = clamp$2(this.x, min.x, max.x);
+			this.y = clamp$2(this.y, min.y, max.y);
 			return this;
 		}
 		/**
@@ -1662,8 +2130,8 @@ THE SOFTWARE.
 		* @return {Vector2} A reference to this vector.
 		*/
 		clampScalar(minVal, maxVal) {
-			this.x = clamp$1(this.x, minVal, maxVal);
-			this.y = clamp$1(this.y, minVal, maxVal);
+			this.x = clamp$2(this.x, minVal, maxVal);
+			this.y = clamp$2(this.y, minVal, maxVal);
 			return this;
 		}
 		/**
@@ -1678,7 +2146,7 @@ THE SOFTWARE.
 		*/
 		clampLength(min, max) {
 			const length = this.length();
-			return this.divideScalar(length || 1).multiplyScalar(clamp$1(length, min, max));
+			return this.divideScalar(length || 1).multiplyScalar(clamp$2(length, min, max));
 		}
 		/**
 		* The components of this vector are rounded down to the nearest integer value.
@@ -1802,7 +2270,7 @@ THE SOFTWARE.
 			const denominator = Math.sqrt(this.lengthSq() * v.lengthSq());
 			if (denominator === 0) return Math.PI / 2;
 			const theta = this.dot(v) / denominator;
-			return Math.acos(clamp$1(theta, -1, 1));
+			return Math.acos(clamp$2(theta, -1, 1));
 		}
 		/**
 		* Computes the distance from the given vector to this instance.
@@ -2310,7 +2778,7 @@ THE SOFTWARE.
 		* @return {number} The angle in radians.
 		*/
 		angleTo(q) {
-			return 2 * Math.acos(Math.abs(clamp$1(this.dot(q), -1, 1)));
+			return 2 * Math.acos(Math.abs(clamp$2(this.dot(q), -1, 1)));
 		}
 		/**
 		* Rotates this quaternion by a given angular step to the given quaternion.
@@ -3052,9 +3520,9 @@ THE SOFTWARE.
 		* @return {Vector3} A reference to this vector.
 		*/
 		clamp(min, max) {
-			this.x = clamp$1(this.x, min.x, max.x);
-			this.y = clamp$1(this.y, min.y, max.y);
-			this.z = clamp$1(this.z, min.z, max.z);
+			this.x = clamp$2(this.x, min.x, max.x);
+			this.y = clamp$2(this.y, min.y, max.y);
+			this.z = clamp$2(this.z, min.z, max.z);
 			return this;
 		}
 		/**
@@ -3068,9 +3536,9 @@ THE SOFTWARE.
 		* @return {Vector3} A reference to this vector.
 		*/
 		clampScalar(minVal, maxVal) {
-			this.x = clamp$1(this.x, minVal, maxVal);
-			this.y = clamp$1(this.y, minVal, maxVal);
-			this.z = clamp$1(this.z, minVal, maxVal);
+			this.x = clamp$2(this.x, minVal, maxVal);
+			this.y = clamp$2(this.y, minVal, maxVal);
+			this.z = clamp$2(this.z, minVal, maxVal);
 			return this;
 		}
 		/**
@@ -3085,7 +3553,7 @@ THE SOFTWARE.
 		*/
 		clampLength(min, max) {
 			const length = this.length();
-			return this.divideScalar(length || 1).multiplyScalar(clamp$1(length, min, max));
+			return this.divideScalar(length || 1).multiplyScalar(clamp$2(length, min, max));
 		}
 		/**
 		* The components of this vector are rounded down to the nearest integer value.
@@ -3295,7 +3763,7 @@ THE SOFTWARE.
 			const denominator = Math.sqrt(this.lengthSq() * v.lengthSq());
 			if (denominator === 0) return Math.PI / 2;
 			const theta = this.dot(v) / denominator;
-			return Math.acos(clamp$1(theta, -1, 1));
+			return Math.acos(clamp$2(theta, -1, 1));
 		}
 		/**
 		* Computes the distance from the given vector to this instance.
@@ -5402,10 +5870,10 @@ THE SOFTWARE.
 		* @return {Vector4} A reference to this vector.
 		*/
 		clamp(min, max) {
-			this.x = clamp$1(this.x, min.x, max.x);
-			this.y = clamp$1(this.y, min.y, max.y);
-			this.z = clamp$1(this.z, min.z, max.z);
-			this.w = clamp$1(this.w, min.w, max.w);
+			this.x = clamp$2(this.x, min.x, max.x);
+			this.y = clamp$2(this.y, min.y, max.y);
+			this.z = clamp$2(this.z, min.z, max.z);
+			this.w = clamp$2(this.w, min.w, max.w);
 			return this;
 		}
 		/**
@@ -5419,10 +5887,10 @@ THE SOFTWARE.
 		* @return {Vector4} A reference to this vector.
 		*/
 		clampScalar(minVal, maxVal) {
-			this.x = clamp$1(this.x, minVal, maxVal);
-			this.y = clamp$1(this.y, minVal, maxVal);
-			this.z = clamp$1(this.z, minVal, maxVal);
-			this.w = clamp$1(this.w, minVal, maxVal);
+			this.x = clamp$2(this.x, minVal, maxVal);
+			this.y = clamp$2(this.y, minVal, maxVal);
+			this.z = clamp$2(this.z, minVal, maxVal);
+			this.w = clamp$2(this.w, minVal, maxVal);
 			return this;
 		}
 		/**
@@ -5437,7 +5905,7 @@ THE SOFTWARE.
 		*/
 		clampLength(min, max) {
 			const length = this.length();
-			return this.divideScalar(length || 1).multiplyScalar(clamp$1(length, min, max));
+			return this.divideScalar(length || 1).multiplyScalar(clamp$2(length, min, max));
 		}
 		/**
 		* The components of this vector are rounded down to the nearest integer value.
@@ -7422,7 +7890,7 @@ THE SOFTWARE.
 			const m31 = te[2], m32 = te[6], m33 = te[10];
 			switch (order) {
 				case "XYZ":
-					this._y = Math.asin(clamp$1(m13, -1, 1));
+					this._y = Math.asin(clamp$2(m13, -1, 1));
 					if (Math.abs(m13) < .9999999) {
 						this._x = Math.atan2(-m23, m33);
 						this._z = Math.atan2(-m12, m11);
@@ -7432,7 +7900,7 @@ THE SOFTWARE.
 					}
 					break;
 				case "YXZ":
-					this._x = Math.asin(-clamp$1(m23, -1, 1));
+					this._x = Math.asin(-clamp$2(m23, -1, 1));
 					if (Math.abs(m23) < .9999999) {
 						this._y = Math.atan2(m13, m33);
 						this._z = Math.atan2(m21, m22);
@@ -7442,7 +7910,7 @@ THE SOFTWARE.
 					}
 					break;
 				case "ZXY":
-					this._x = Math.asin(clamp$1(m32, -1, 1));
+					this._x = Math.asin(clamp$2(m32, -1, 1));
 					if (Math.abs(m32) < .9999999) {
 						this._y = Math.atan2(-m31, m33);
 						this._z = Math.atan2(-m12, m22);
@@ -7452,7 +7920,7 @@ THE SOFTWARE.
 					}
 					break;
 				case "ZYX":
-					this._y = Math.asin(-clamp$1(m31, -1, 1));
+					this._y = Math.asin(-clamp$2(m31, -1, 1));
 					if (Math.abs(m31) < .9999999) {
 						this._x = Math.atan2(m32, m33);
 						this._z = Math.atan2(m21, m11);
@@ -7462,7 +7930,7 @@ THE SOFTWARE.
 					}
 					break;
 				case "YZX":
-					this._z = Math.asin(clamp$1(m21, -1, 1));
+					this._z = Math.asin(clamp$2(m21, -1, 1));
 					if (Math.abs(m21) < .9999999) {
 						this._x = Math.atan2(-m23, m22);
 						this._y = Math.atan2(-m31, m11);
@@ -7472,7 +7940,7 @@ THE SOFTWARE.
 					}
 					break;
 				case "XZY":
-					this._z = Math.asin(-clamp$1(m12, -1, 1));
+					this._z = Math.asin(-clamp$2(m12, -1, 1));
 					if (Math.abs(m12) < .9999999) {
 						this._x = Math.atan2(m32, m22);
 						this._y = Math.atan2(m13, m11);
@@ -9421,8 +9889,8 @@ THE SOFTWARE.
 		*/
 		setHSL(h, s, l, colorSpace = ColorManagement.workingColorSpace) {
 			h = euclideanModulo(h, 1);
-			s = clamp$1(s, 0, 1);
-			l = clamp$1(l, 0, 1);
+			s = clamp$2(s, 0, 1);
+			l = clamp$2(l, 0, 1);
 			if (s === 0) this.r = this.g = this.b = l;
 			else {
 				const p = l <= .5 ? l * (1 + s) : l + s - l * s;
@@ -9575,7 +10043,7 @@ THE SOFTWARE.
 		*/
 		getHex(colorSpace = SRGBColorSpace) {
 			ColorManagement.workingToColorSpace(_color.copy(this), colorSpace);
-			return Math.round(clamp$1(_color.r * 255, 0, 255)) * 65536 + Math.round(clamp$1(_color.g * 255, 0, 255)) * 256 + Math.round(clamp$1(_color.b * 255, 0, 255));
+			return Math.round(clamp$2(_color.r * 255, 0, 255)) * 65536 + Math.round(clamp$2(_color.g * 255, 0, 255)) * 256 + Math.round(clamp$2(_color.b * 255, 0, 255));
 		}
 		/**
 		* Returns the hexadecimal value of this color as a string (for example, 'FFFFFF').
@@ -15126,6 +15594,41 @@ THE SOFTWARE.
 		}
 	};
 	/**
+	* Creates a texture from a canvas element.
+	*
+	* This is almost the same as the base texture class, except that it sets {@link Texture#needsUpdate}
+	* to `true` immediately since a canvas can directly be used for rendering.
+	*
+	* @augments Texture
+	*/
+	var CanvasTexture = class extends Texture {
+		/**
+		* Constructs a new texture.
+		*
+		* @param {HTMLCanvasElement} [canvas] - The HTML canvas element.
+		* @param {number} [mapping=Texture.DEFAULT_MAPPING] - The texture mapping.
+		* @param {number} [wrapS=ClampToEdgeWrapping] - The wrapS value.
+		* @param {number} [wrapT=ClampToEdgeWrapping] - The wrapT value.
+		* @param {number} [magFilter=LinearFilter] - The mag filter value.
+		* @param {number} [minFilter=LinearMipmapLinearFilter] - The min filter value.
+		* @param {number} [format=RGBAFormat] - The texture format.
+		* @param {number} [type=UnsignedByteType] - The texture type.
+		* @param {number} [anisotropy=Texture.DEFAULT_ANISOTROPY] - The anisotropy value.
+		*/
+		constructor(canvas, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy) {
+			super(canvas, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy);
+			/**
+			* This flag can be used for type testing.
+			*
+			* @type {boolean}
+			* @readonly
+			* @default true
+			*/
+			this.isCanvasTexture = true;
+			this.needsUpdate = true;
+		}
+	};
+	/**
 	* This class can be used to automatically save the depth information of a
 	* rendering into a texture.
 	*
@@ -15672,13 +16175,13 @@ THE SOFTWARE.
 				vec.crossVectors(tangents[i - 1], tangents[i]);
 				if (vec.length() > Number.EPSILON) {
 					vec.normalize();
-					const theta = Math.acos(clamp$1(tangents[i - 1].dot(tangents[i]), -1, 1));
+					const theta = Math.acos(clamp$2(tangents[i - 1].dot(tangents[i]), -1, 1));
 					normals[i].applyMatrix4(mat.makeRotationAxis(vec, theta));
 				}
 				binormals[i].crossVectors(tangents[i], normals[i]);
 			}
 			if (closed === true) {
-				let theta = Math.acos(clamp$1(normals[0].dot(normals[segments]), -1, 1));
+				let theta = Math.acos(clamp$2(normals[0].dot(normals[segments]), -1, 1));
 				theta /= segments;
 				if (tangents[0].dot(vec.crossVectors(normals[0], normals[segments])) > 0) theta = -theta;
 				for (let i = 1; i <= segments; i++) {
@@ -31274,6 +31777,113 @@ void main() {
 		};
 	}
 	//#endregion
+	//#region src/steel/steelCamera.js
+	var START_DEPTH = 1500;
+	var FORWARD_LIMIT = -1350;
+	var BACKWARD_LIMIT = 2350;
+	var PHOTO_DEPTH = -1800;
+	var MIN_ZOOM = .5;
+	var MAX_ZOOM = 4;
+	var { clamp: clamp$1 } = MathUtils;
+	function createSteelCamera() {
+		const camera = new PerspectiveCamera(30, 1, 5, 4500);
+		let width = 1;
+		let height = 1;
+		let zoom = 1;
+		let left = 0;
+		let top = 0;
+		function updateProjection() {
+			camera.setViewOffset(width, height, left, top, width / zoom, height / zoom);
+		}
+		function reset() {
+			zoom = 1;
+			left = 0;
+			top = 0;
+			camera.position.set(0, 0, START_DEPTH);
+			camera.updateMatrixWorld();
+			updateProjection();
+		}
+		function resize(nextWidth, nextHeight) {
+			width = nextWidth;
+			height = nextHeight;
+			camera.fov = MathUtils.radToDeg(2 * Math.atan(height / (2 * START_DEPTH)));
+			reset();
+		}
+		function zoomAt(point, factor) {
+			const next = clamp$1(zoom * factor, MIN_ZOOM, MAX_ZOOM);
+			if (next === zoom) return false;
+			const shift = 1 / zoom - 1 / next;
+			const xLimit = width - width / next;
+			const yLimit = height - height / next;
+			left = clamp$1(left + point.x * shift, Math.min(0, xLimit), Math.max(0, xLimit));
+			top = clamp$1(top + point.y * shift, Math.min(0, yLimit), Math.max(0, yLimit));
+			zoom = next;
+			updateProjection();
+			return true;
+		}
+		function travel(distance) {
+			const depth = clamp$1(camera.position.z - distance, FORWARD_LIMIT, BACKWARD_LIMIT);
+			const step = camera.position.z - depth;
+			if (!step) return false;
+			camera.position.x += (left + width / (2 * zoom) - width / 2) * step / START_DEPTH;
+			camera.position.y += (height / 2 - top - height / (2 * zoom)) * step / START_DEPTH;
+			camera.position.z = depth;
+			camera.updateMatrixWorld();
+			return true;
+		}
+		function viewScale(depth) {
+			return Math.max(camera.near, camera.position.z - depth) / START_DEPTH;
+		}
+		function worldAt({ x, y }, z) {
+			const scale = viewScale(z);
+			return {
+				x: camera.position.x + (left + x / zoom - width / 2) * scale,
+				y: camera.position.y + (height / 2 - top - y / zoom) * scale,
+				z
+			};
+		}
+		function screenAt({ x, y, z }) {
+			if (camera.position.z - z < camera.near) return null;
+			const scale = viewScale(z);
+			return {
+				x: ((x - camera.position.x) / scale + width / 2 - left) * zoom,
+				y: (height / 2 - (y - camera.position.y) / scale - top) * zoom
+			};
+		}
+		function placementAt(point, layer) {
+			const depth = Math.min(layer, camera.position.z - 245);
+			return {
+				origin: worldAt(point, depth),
+				scale: depth < 0 ? viewScale(depth) : 1
+			};
+		}
+		function photoFrame() {
+			const scale = 3300 / START_DEPTH;
+			return {
+				width: width * scale,
+				height: height * scale,
+				depth: PHOTO_DEPTH
+			};
+		}
+		function hitsPhoto(point) {
+			const frame = photoFrame();
+			const origin = worldAt(point, frame.depth);
+			return Math.abs(origin.x) <= frame.width / 2 && Math.abs(origin.y) <= frame.height / 2;
+		}
+		return {
+			camera,
+			resize,
+			reset,
+			zoomAt,
+			travel,
+			screenAt,
+			placementAt,
+			photoFrame,
+			hitsPhoto,
+			unitsPerPixel: (depth) => viewScale(depth) / zoom
+		};
+	}
+	//#endregion
 	//#region src/steel/chromeMaterial.js
 	function createChromeEnvironment(renderer) {
 		const studio = new Scene();
@@ -31693,7 +32303,7 @@ void main() {
 			alpha: true,
 			antialias: true
 		});
-		renderer.setClearColor(0, 0);
+		renderer.setClearColor("#171b17", 1);
 		renderer.toneMapping = 4;
 		const world = new Scene();
 		let lighting;
@@ -31704,9 +32314,8 @@ void main() {
 			throw error;
 		}
 		world.environment = lighting.texture;
-		const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 3800);
-		camera.position.z = 1500;
-		camera.updateMatrixWorld();
+		const view = createSteelCamera();
+		const { camera } = view;
 		const sphere = new SphereGeometry(1, 20, 14);
 		sphere.deleteAttribute("uv");
 		const pieces = [];
@@ -31718,45 +32327,57 @@ void main() {
 		const pointerNdc = new Vector2();
 		let width = 0;
 		let height = 0;
+		let backdrop = null;
 		function clear() {
 			for (const piece of pieces) disposeChromeMesh(piece, sphere);
 			pieces.length = 0;
+			if (backdrop) {
+				backdrop.removeFromParent();
+				backdrop.geometry.dispose();
+				backdrop.material.map.dispose();
+				backdrop.material.dispose();
+				backdrop = null;
+			}
 		}
 		function resize(photo) {
 			clear();
 			width = photo.width;
 			height = photo.height;
-			camera.left = -width / 2;
-			camera.right = width / 2;
-			camera.top = height / 2;
-			camera.bottom = -height / 2;
-			camera.updateProjectionMatrix();
+			view.resize(width, height);
+			const frame = view.photoFrame();
+			const texture = new CanvasTexture(photo.layer);
+			texture.colorSpace = SRGBColorSpace;
+			backdrop = new Mesh(new PlaneGeometry(frame.width, frame.height), new MeshBasicMaterial({
+				map: texture,
+				toneMapped: false
+			}));
+			backdrop.position.z = frame.depth;
+			world.add(backdrop);
 			renderer.setSize(photo.layer.width, photo.layer.height, false);
 		}
 		function add(point, settings) {
-			const scale = Math.min(width, height) * .79 * (settings.size / 100);
+			const placement = view.placementAt(point, Math.min(pieces.length, 100) * .07);
+			const scale = Math.min(width, height) * .79 * (settings.size / 100) * placement.scale;
 			const piece = createChromeMesh(settings, sphere, scale);
-			piece.root.position.set(point.x - width / 2, height / 2 - point.y, pieces.length * .07);
+			const { x, y, z } = placement.origin;
+			piece.root.position.set(x, y, z);
 			world.add(piece.root);
 			pieces.push(piece);
 			return piece;
 		}
 		function position(piece) {
-			return {
-				x: piece.root.position.x + width / 2,
-				y: height / 2 - piece.root.position.y
-			};
+			return view.screenAt(piece.root.position);
 		}
 		function pick(point) {
 			pointerNdc.set(point.x / width * 2 - 1, 1 - point.y / height * 2);
 			ray.setFromCamera(pointerNdc, camera);
 			world.updateMatrixWorld();
 			const visible = pieces.flatMap(({ body }) => body.children.filter((mesh) => mesh.visible));
-			const [hit] = ray.intersectObjects(visible, false);
+			const hit = ray.intersectObjects(visible, false).find(({ point }) => camera.position.z - point.z >= camera.near);
 			if (hit) return hit.object.userData.chrome;
 			for (let i = pieces.length - 1; i >= 0; i--) {
 				const origin = position(pieces[i]);
-				if (Math.hypot(point.x - origin.x, point.y - origin.y) < 15) return pieces[i];
+				if (origin && Math.hypot(point.x - origin.x, point.y - origin.y) < 15) return pieces[i];
 			}
 			return null;
 		}
@@ -31769,15 +32390,17 @@ void main() {
 		}
 		function move(piece, dx, dy) {
 			const p = piece.root.position;
-			p.x = clamp(p.x + dx, -width / 2, width / 2);
-			p.y = clamp(p.y - dy, -height / 2, height / 2);
+			const scale = view.unitsPerPixel(p.z);
+			const frame = view.photoFrame();
+			p.x = clamp(p.x + dx * scale, -frame.width / 2, frame.width / 2);
+			p.y = clamp(p.y - dy * scale, -frame.height / 2, frame.height / 2);
 		}
 		function animateTilt(hovered, point, now, elapsed) {
 			let moving = false;
 			for (const piece of pieces) {
 				targetLean.identity();
-				if (piece === hovered && point) {
-					const origin = position(piece);
+				const origin = piece === hovered && point ? position(piece) : null;
+				if (origin) {
 					const pitch = clamp((point.y - origin.y) / 650, -.145, .145);
 					const yaw = clamp((point.x - origin.x) / 650, -.145, .145);
 					tiltAngles.set(pitch + .024 * Math.sin(now / 340), yaw + .023 * Math.cos(now / 380), 0);
@@ -31802,6 +32425,10 @@ void main() {
 			rotate,
 			move,
 			animateTilt,
+			zoomAt: view.zoomAt,
+			travel: view.travel,
+			resetView: view.reset,
+			hitsPhoto: view.hitsPhoto,
 			update: updateChromeMesh,
 			freeze: (piece) => freezeChromeMesh(piece, sphere),
 			render: () => renderer.render(world, camera),
@@ -31830,16 +32457,24 @@ void main() {
 		ctx.restore();
 	}
 	function drawSteelScene(ctx, photo, stage, markerVisible) {
-		ctx.drawImage(photo.layer, 0, 0, photo.width, photo.height);
-		if (!stage?.pieces.length) return;
+		if (!stage) {
+			ctx.drawImage(photo.layer, 0, 0, photo.width, photo.height);
+			return;
+		}
 		stage.render();
 		ctx.drawImage(stage.canvas, 0, 0, photo.width, photo.height);
-		if (markerVisible) for (const piece of stage.pieces) drawOriginMarker(ctx, stage.position(piece));
+		if (markerVisible) for (const piece of stage.pieces) {
+			const origin = stage.position(piece);
+			if (origin) drawOriginMarker(ctx, origin);
+		}
 	}
 	//#endregion
 	//#region src/steel/steelStudy.js
 	var LOGICAL_EDGE = 960;
 	var DRAG_THRESHOLD = 4;
+	var WHEEL_SENSITIVITY = .0018;
+	var TRAVEL_SPEED = 1.05;
+	var TRAVEL_STEP = 42;
 	var ARROW_DIRECTIONS = {
 		arrowleft: [-1, 0],
 		arrowright: [1, 0],
@@ -31871,6 +32506,7 @@ void main() {
 		const marker = panel.querySelector(".steel-marker");
 		const photoButton = panel.querySelector("[data-steel-action=\"photo\"]");
 		const save = panel.querySelector("[data-steel-action=\"save\"]");
+		const resetView = panel.querySelector("[data-steel-action=\"reset-view\"]");
 		const settings = panel.querySelector(".steel-settings");
 		const size = panel.querySelector("#steel-size");
 		const sizeValue = panel.querySelector("#steel-size-value");
@@ -31881,6 +32517,7 @@ void main() {
 		const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 		const events = new AbortController();
 		const { signal } = events;
+		const travelKeys = /* @__PURE__ */ new Set();
 		let stage;
 		try {
 			stage = createSteelStage();
@@ -31904,6 +32541,7 @@ void main() {
 			surface.disabled = !photo || !stage;
 			surface.setAttribute("aria-label", growing ? "사진을 눌러 크롬 고정" : "사진을 눌러 새 크롬 만들기");
 			settings.disabled = surface.disabled;
+			resetView.disabled = surface.disabled;
 			marker.disabled = !count;
 			save.disabled = !photo;
 			variation.textContent = !photo ? "" : count ? `크롬 ${count}개 · ${growing ? "성장 중" : "고정됨"}` : "원본";
@@ -31929,11 +32567,13 @@ void main() {
 		function render(now) {
 			frameId = null;
 			const elapsed = lastDrawAt === null ? 16 : Math.max(0, now - lastDrawAt);
-			const autoTilt = !pressed && !motionPreference.matches;
+			const distance = travelDirection() * Math.min(elapsed, 40) * TRAVEL_SPEED;
+			const traveling = distance !== 0 && stage.travel(distance);
+			const autoTilt = !pressed && !traveling && !motionPreference.matches;
 			const tilting = stage?.animateTilt(autoTilt ? hovered : null, autoTilt ? pointer : null, now, elapsed);
 			paint(now);
 			lastDrawAt = now;
-			if (growing || tilting) requestDraw();
+			if (growing || tilting || traveling) requestDraw();
 		}
 		function setPhoto(image, name) {
 			const ratio = Math.max(.4, Math.min(2.5, image.naturalWidth / image.naturalHeight));
@@ -31946,13 +32586,15 @@ void main() {
 			photoName.textContent = name;
 			photoName.title = name;
 			growing = null;
+			travelKeys.clear();
 			cancelDrag();
 			updateControls();
 			requestDraw();
 		}
 		function defaultOrigin() {
 			const lastPiece = stage.pieces.at(-1);
-			return lastPiece ? stage.position(lastPiece) : {
+			const point = lastPiece && stage.position(lastPiece);
+			return point && insidePhoto(point) && stage.hitsPhoto(point) ? point : {
 				x: photo.width / 2,
 				y: photo.height / 2
 			};
@@ -31984,6 +32626,39 @@ void main() {
 			hovered = stage.pick(point);
 			surface.dataset.tool = hovered ? "grab" : "";
 			requestDraw();
+		}
+		function zoomView(event) {
+			if (!photo || !stage || pressed || event.ctrlKey || event.metaKey) return;
+			const pixelsPerUnit = [
+				1,
+				16,
+				canvas.clientHeight
+			][event.deltaMode] ?? 1;
+			const delta = event.deltaY * pixelsPerUnit;
+			if (!Number.isFinite(delta) || delta === 0) return;
+			const point = photoPoint(event);
+			if (!insidePhoto(point)) return;
+			event.preventDefault();
+			surface.focus({ preventScroll: true });
+			const amount = Math.max(-800, Math.min(800, delta));
+			if (stage.zoomAt(point, Math.exp(-amount * WHEEL_SENSITIVITY))) {
+				updateHover(event);
+				requestDraw();
+			}
+		}
+		function travelDirection() {
+			return Number(travelKeys.has("arrowup")) - Number(travelKeys.has("arrowdown"));
+		}
+		function startTravel(event, key) {
+			event.preventDefault();
+			if (travelKeys.has(key)) return;
+			travelKeys.add(key);
+			stage.travel(travelDirection() * TRAVEL_STEP);
+			clearHover();
+			requestDraw();
+		}
+		function stopTravel(event) {
+			if (travelKeys.delete(event.key.toLowerCase()) && travelKeys.size) requestDraw();
 		}
 		function startDrag(event) {
 			if (!stage || !photo || !event.isPrimary || event.button !== 0) return;
@@ -32041,12 +32716,12 @@ void main() {
 				stage.freeze(growing);
 				growing = null;
 				status.textContent = "";
-			} else {
+			} else if (stage.hitsPhoto(origin)) {
 				growing = stage.add(origin, readSettings());
 				startedAt = performance.now();
 				if (motionPreference.matches) stage.update(growing, 0, true);
 				status.textContent = "";
-			}
+			} else return;
 			updateControls();
 			requestDraw();
 		}
@@ -32094,6 +32769,10 @@ void main() {
 			if (!photo || event.target.matches("input") || event.ctrlKey || event.altKey || event.metaKey) return;
 			const key = event.key.toLowerCase();
 			const direction = ARROW_DIRECTIONS[key];
+			if (event.target === surface && stage && !event.shiftKey && (key === "arrowup" || key === "arrowdown")) {
+				startTravel(event, key);
+				return;
+			}
 			const piece = stage?.pieces.at(-1);
 			if (direction && event.target === surface && piece) {
 				const [x, y] = direction;
@@ -32115,6 +32794,11 @@ void main() {
 			event.preventDefault();
 		}
 		surface.addEventListener("pointerdown", startDrag, { signal });
+		surface.addEventListener("wheel", zoomView, {
+			signal,
+			passive: false
+		});
+		surface.addEventListener("blur", () => travelKeys.clear(), { signal });
 		surface.addEventListener("pointermove", updatePointer, { signal });
 		surface.addEventListener("pointerenter", updateHover, { signal });
 		surface.addEventListener("pointerleave", clearHover, { signal });
@@ -32143,10 +32827,21 @@ void main() {
 		fileInput.addEventListener("change", changePhoto, { signal });
 		photoButton.disabled = false;
 		save.addEventListener("click", saveScene, { signal });
+		resetView.addEventListener("click", () => {
+			travelKeys.clear();
+			stage.resetView();
+			clearHover();
+			requestDraw();
+			surface.focus({ preventScroll: true });
+		}, { signal });
 		marker.addEventListener("change", requestDraw, { signal });
 		panel.addEventListener("keydown", handleShortcut, { signal });
 		motionPreference.addEventListener("change", requestDraw, { signal });
-		window.addEventListener("blur", () => cancelDrag(), { signal });
+		window.addEventListener("keyup", stopTravel, { signal });
+		window.addEventListener("blur", () => {
+			travelKeys.clear();
+			cancelDrag();
+		}, { signal });
 		updateControls();
 		async function loadDefaultPhoto() {
 			try {
