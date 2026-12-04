@@ -246,4 +246,5 @@ body { margin: 0; overflow: hidden; }
 .steel-actions [data-steel-action="photo"]:hover:not(:disabled) { background: #f0f5ed; color: #1b241c; }
 .steel-marker-label { display: flex; align-items: center; gap: 7px; min-height: 36px; font-size: .83rem; cursor: pointer; }
 .steel-marker { margin: 0; accent-color: #b8d1b8; }
+.steel-work-status { margin: 4px 0 0; color: #c7d5c9; font-size: .8rem; line-height: 1.4; }
 /*$vite$:1*/

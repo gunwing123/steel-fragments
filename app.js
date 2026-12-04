@@ -31816,6 +31816,35 @@ void main() {
 			camera.fov = MathUtils.radToDeg(2 * Math.atan(height / (2 * START_DEPTH)));
 			reset();
 		}
+		function snapshot() {
+			return {
+				position: camera.position.toArray(),
+				pitch: camera.rotation.x,
+				yaw: camera.rotation.y,
+				zoom,
+				left,
+				top,
+				far: camera.far
+			};
+		}
+		function restore(saved) {
+			if (!Array.isArray(saved.position) || saved.position.length !== 3 || !saved.position.every(Number.isFinite) || ![
+				saved.pitch,
+				saved.yaw,
+				saved.zoom,
+				saved.left,
+				saved.top,
+				saved.far
+			].every(Number.isFinite)) throw new Error("Invalid saved camera.");
+			zoom = clamp$1(saved.zoom, MIN_ZOOM, MAX_ZOOM);
+			left = saved.left;
+			top = saved.top;
+			camera.position.fromArray(saved.position);
+			camera.rotation.set(clamp$1(saved.pitch, -PITCH_LIMIT, PITCH_LIMIT), saved.yaw, 0, "YXZ");
+			camera.far = Math.max(INITIAL_FAR, saved.far);
+			camera.updateMatrixWorld();
+			updateProjection();
+		}
 		function zoomAt(point, factor) {
 			const next = clamp$1(zoom * factor, MIN_ZOOM, MAX_ZOOM);
 			if (next === zoom) return false;
@@ -31914,6 +31943,8 @@ void main() {
 			camera,
 			resize,
 			reset,
+			snapshot,
+			restore,
 			zoomAt,
 			look,
 			travel,
@@ -32212,14 +32243,24 @@ void main() {
 			row: 0
 		};
 	}
-	function createChromeMesh(settings, sphere, scale) {
-		const { core, nodes, loops, leaves } = planChrome(settings);
-		const material = createChromeMaterial(settings.color);
+	function createChromeRig(color) {
+		const material = createChromeMaterial(color);
 		const root = new Group();
 		const lean = new Group();
 		const body = new Group();
 		root.add(lean);
 		lean.add(body);
+		return {
+			root,
+			lean,
+			body,
+			material
+		};
+	}
+	function createChromeMesh(settings, sphere, scale) {
+		const { core, nodes, loops, leaves } = planChrome(settings);
+		const rig = createChromeRig(settings.color);
+		const { body, material } = rig;
 		const strokes = [
 			core,
 			...loops,
@@ -32234,10 +32275,7 @@ void main() {
 			};
 		});
 		const chrome = {
-			root,
-			lean,
-			body,
-			material,
+			...rig,
 			strokes,
 			joints,
 			scale
@@ -32281,7 +32319,7 @@ void main() {
 		part.setIndex(new BufferAttribute(visibleIndices, 1));
 		return part;
 	}
-	function freezeChromeMesh(chrome, sphere) {
+	function captureGeometry(chrome, sphere) {
 		const parts = chrome.strokes.filter(({ mesh }) => mesh.visible).map(visibleTube);
 		for (const mesh of chrome.body.children) {
 			if (mesh.geometry !== sphere || !mesh.visible) continue;
@@ -32290,14 +32328,55 @@ void main() {
 		}
 		const geometry = mergeGeometries(parts);
 		for (const part of parts) part.dispose();
-		for (const { mesh } of chrome.strokes) mesh.geometry.dispose();
-		chrome.body.clear();
-		chrome.strokes.length = 0;
-		chrome.joints.length = 0;
+		return geometry;
+	}
+	function addFrozenMesh(chrome, geometry) {
 		geometry.computeBoundingBox();
 		const mesh = new Mesh(geometry, chrome.material);
 		mesh.userData.chrome = chrome;
 		chrome.body.add(mesh);
+	}
+	function freezeChromeMesh(chrome, sphere) {
+		const geometry = captureGeometry(chrome, sphere);
+		for (const { mesh } of chrome.strokes) mesh.geometry.dispose();
+		chrome.body.clear();
+		chrome.strokes.length = 0;
+		chrome.joints.length = 0;
+		addFrozenMesh(chrome, geometry);
+	}
+	function snapshotChromeMesh(chrome, sphere) {
+		const growing = chrome.strokes.length > 0;
+		const geometry = growing ? captureGeometry(chrome, sphere) : chrome.body.children[0].geometry;
+		const snapshot = {
+			color: "#" + chrome.material.color.getHexString(),
+			position: chrome.root.position.toArray(),
+			rotation: chrome.root.quaternion.toArray(),
+			scale: chrome.body.scale.x,
+			positions: geometry.getAttribute("position").array,
+			normals: geometry.getAttribute("normal").array,
+			indices: geometry.index.array
+		};
+		if (growing) geometry.dispose();
+		return snapshot;
+	}
+	function restoreChromeMesh(snapshot) {
+		const { color, position, rotation, scale, positions, normals, indices } = snapshot;
+		if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite) || !Array.isArray(rotation) || rotation.length !== 4 || !rotation.every(Number.isFinite) || !(scale > 0) || !Number.isFinite(scale) || typeof color !== "string" || !(positions instanceof Float32Array) || !(normals instanceof Float32Array) || positions.length < 9 || positions.length % 3 || normals.length !== positions.length || !(indices instanceof Uint16Array || indices instanceof Uint32Array) || !indices.length || indices.length % 3) throw new Error("Invalid saved chrome mesh.");
+		const geometry = new BufferGeometry();
+		geometry.setAttribute("position", new BufferAttribute(positions, 3));
+		geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+		geometry.setIndex(new BufferAttribute(indices, 1));
+		const chrome = {
+			...createChromeRig(color),
+			strokes: [],
+			joints: [],
+			scale
+		};
+		chrome.root.position.fromArray(position);
+		chrome.root.quaternion.fromArray(rotation);
+		chrome.body.scale.setScalar(scale);
+		addFrozenMesh(chrome, geometry);
+		return chrome;
 	}
 	function disposeChromeMesh(chrome, sphere) {
 		for (const { geometry } of chrome.body.children) if (geometry !== sphere) geometry.dispose();
@@ -32432,6 +32511,34 @@ void main() {
 			pieces.splice(index, 0, piece);
 			return true;
 		}
+		function snapshot() {
+			return {
+				pieces: pieces.map((piece) => snapshotChromeMesh(piece, sphere)),
+				deleted: deletedPieces.map(({ piece, index }) => ({
+					piece: snapshotChromeMesh(piece, sphere),
+					index
+				})),
+				placedCount,
+				camera: view.snapshot()
+			};
+		}
+		function restore(saved) {
+			if (!Array.isArray(saved.pieces) || !Array.isArray(saved.deleted) || !Number.isSafeInteger(saved.placedCount) || saved.placedCount < saved.pieces.length) throw new Error("Invalid saved scene.");
+			view.restore(saved.camera);
+			for (const item of saved.pieces) {
+				const piece = restoreChromeMesh(item);
+				pieces.push(piece);
+				world.add(piece.root);
+			}
+			for (const { piece, index } of saved.deleted) {
+				if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid saved deletion history.");
+				deletedPieces.push({
+					piece: restoreChromeMesh(piece),
+					index
+				});
+			}
+			placedCount = saved.placedCount;
+		}
 		function position(piece) {
 			return view.screenAt(piece.root.position);
 		}
@@ -32492,6 +32599,8 @@ void main() {
 			add,
 			remove,
 			undoDelete,
+			snapshot,
+			restore,
 			position,
 			pick,
 			rotate,
@@ -32542,6 +32651,53 @@ void main() {
 		}
 	}
 	//#endregion
+	//#region src/steel/steelWorkStorage.js
+	var DATABASE_NAME = "steel-fragments-work";
+	var STORE_NAME = "work";
+	var WORK_KEY = "current";
+	function transactionComplete(transaction) {
+		return new Promise((resolve, reject) => {
+			transaction.oncomplete = () => resolve();
+			transaction.onabort = () => reject(transaction.error ?? /* @__PURE__ */ new Error("Work storage transaction aborted."));
+		});
+	}
+	function openWorkStorage() {
+		return new Promise((resolve, reject) => {
+			const request = indexedDB.open(DATABASE_NAME, 1);
+			let blocked = false;
+			request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+			request.onerror = () => reject(request.error);
+			request.onblocked = () => {
+				blocked = true;
+				reject(/* @__PURE__ */ new Error("Work storage is blocked."));
+			};
+			request.onsuccess = () => {
+				const database = request.result;
+				if (blocked) {
+					database.close();
+					return;
+				}
+				database.onversionchange = () => database.close();
+				resolve({
+					async load() {
+						const transaction = database.transaction(STORE_NAME, "readonly");
+						const read = transaction.objectStore(STORE_NAME).get(WORK_KEY);
+						await transactionComplete(transaction);
+						return read.result ?? null;
+					},
+					save(work) {
+						const transaction = database.transaction(STORE_NAME, "readwrite");
+						transaction.objectStore(STORE_NAME).put(work, WORK_KEY);
+						const done = transactionComplete(transaction);
+						transaction.commit?.();
+						return done;
+					},
+					close: () => database.close()
+				});
+			};
+		});
+	}
+	//#endregion
 	//#region src/steel/steelStudy.js
 	var LOGICAL_EDGE = 960;
 	var DRAG_THRESHOLD = 4;
@@ -32549,6 +32705,7 @@ void main() {
 	var TRAVEL_SPEED = 1.05;
 	var TRAVEL_STEP = 42;
 	var CHROME_STEP = 13;
+	var AUTOSAVE_DELAY = 650;
 	var ARROW_DIRECTIONS = {
 		arrowleft: [-1, 0],
 		arrowright: [1, 0],
@@ -32560,6 +32717,14 @@ void main() {
 		image.src = url;
 		await image.decode();
 		return image;
+	}
+	async function loadPhotoBlob(blob) {
+		const url = URL.createObjectURL(blob);
+		try {
+			return await loadImage(url);
+		} finally {
+			URL.revokeObjectURL(url);
+		}
 	}
 	function numberSetting(input, { min, max, value }) {
 		const number = input.valueAsNumber;
@@ -32583,6 +32748,7 @@ void main() {
 		const resetView = panel.querySelector("[data-steel-action=\"reset-view\"]");
 		const settingsButton = panel.querySelector("[data-steel-action=\"settings\"]");
 		const settingsDialog = panel.querySelector("#steel-settings-dialog");
+		const workStatus = panel.querySelector(".steel-work-status");
 		const closeSettings = panel.querySelector("[data-steel-action=\"close-settings\"]");
 		const settings = panel.querySelector(".steel-settings");
 		const size = panel.querySelector("#steel-size");
@@ -32613,6 +32779,10 @@ void main() {
 		let frameId = null;
 		let lastDrawAt = null;
 		let uploadRequest = 0;
+		let storage = null;
+		let saveTimer = null;
+		let savePending = false;
+		let saveGeneration = 0;
 		function updateControls() {
 			const count = stage?.pieces.length ?? 0;
 			panel.dataset.phase = growing ? "running" : count ? "frozen" : "idle";
@@ -32626,15 +32796,57 @@ void main() {
 			variation.textContent = !photo ? "" : count ? `크롬 ${count}개 · ${growing ? "성장 중" : "고정됨"}` : "원본";
 		}
 		function readSettings() {
-			const values = {
+			return {
 				size: numberSetting(size, CHROME_CONTROLS.size),
 				nodes: numberSetting(nodes, CHROME_CONTROLS.nodes),
 				leaves: numberSetting(leaves, CHROME_CONTROLS.leaves),
 				color: color.value
 			};
+		}
+		function applySettings(values) {
+			size.value = String(values.size);
 			nodes.value = String(values.nodes);
 			leaves.value = String(values.leaves);
-			return values;
+			color.value = values.color;
+			sizeValue.value = size.value + "%";
+			colorValue.value = color.value.toUpperCase();
+		}
+		function reportWorkStatus(message) {
+			if (workStatus && !signal.aborted) workStatus.textContent = message;
+		}
+		function queueAutosave() {
+			if (!storage || !photo || savePending || signal.aborted) return;
+			savePending = true;
+			reportWorkStatus("자동 저장 중…");
+			saveTimer = setTimeout(flushAutosave, AUTOSAVE_DELAY);
+		}
+		function saveNow() {
+			queueAutosave();
+			flushAutosave();
+		}
+		function flushAutosave() {
+			if (saveTimer !== null) clearTimeout(saveTimer);
+			saveTimer = null;
+			if (!storage || !photo || !savePending || signal.aborted) return;
+			savePending = false;
+			saveWork(++saveGeneration);
+		}
+		async function saveWork(generation) {
+			try {
+				await storage.save({
+					version: 1,
+					photo: {
+						blob: photo.blob,
+						name: photo.name
+					},
+					scene: stage.snapshot(),
+					settings: readSettings(),
+					markerVisible: marker.checked
+				});
+				if (generation === saveGeneration && !savePending) reportWorkStatus("자동 저장됨");
+			} catch {
+				if (generation === saveGeneration && !savePending) reportWorkStatus("이 브라우저에 작업을 저장할 수 없어요.");
+			}
 		}
 		function requestDraw() {
 			if (frameId === null && photo && !signal.aborted) frameId = requestAnimationFrame(render);
@@ -32651,15 +32863,27 @@ void main() {
 			const tilting = stage?.animateTilt(autoTilt ? hovered : null, autoTilt ? pointer : null, now, elapsed);
 			paint(now);
 			lastDrawAt = now;
+			if (growing || traveling) queueAutosave();
 			if (growing || tilting || traveling) requestDraw();
 		}
-		function setPhoto(image, name) {
+		function setPhoto(image, name, blob, savedScene = null) {
 			const ratio = Math.max(.4, Math.min(2.5, image.naturalWidth / image.naturalHeight));
 			const width = Math.round(LOGICAL_EDGE * Math.min(1, ratio));
 			const height = Math.round(LOGICAL_EDGE * Math.min(1, 1 / ratio));
-			photo = prepareSteelPhoto(image, width, height);
+			const nextPhoto = {
+				...prepareSteelPhoto(image, width, height),
+				blob,
+				name
+			};
+			stage?.resize(nextPhoto);
+			if (savedScene) try {
+				stage.restore(savedScene);
+			} catch (error) {
+				stage.resize(nextPhoto);
+				throw error;
+			}
+			photo = nextPhoto;
 			setSteelCanvasResolution(ctx, width, height);
-			stage?.resize(photo);
 			photoName.textContent = name;
 			photoName.title = name;
 			growing = null;
@@ -32730,6 +32954,7 @@ void main() {
 			if (stage.zoomAt(point, Math.exp(-amount * WHEEL_SENSITIVITY))) {
 				updateHover(event);
 				requestDraw();
+				queueAutosave();
 			}
 		}
 		function travelCamera(distance) {
@@ -32744,7 +32969,7 @@ void main() {
 		function startTravel(key) {
 			if (travelKeys.has(key)) return;
 			travelKeys.add(key);
-			travelCamera(TRAVEL_STEP);
+			if (travelCamera(TRAVEL_STEP)) queueAutosave();
 			setHovered(null);
 			requestDraw();
 		}
@@ -32755,6 +32980,7 @@ void main() {
 			if (!movingChrome) return;
 			stage.move(movingChrome, x * CHROME_STEP, y * CHROME_STEP);
 			requestDraw();
+			queueAutosave();
 		}
 		function clearMovementKeys() {
 			travelKeys.clear();
@@ -32770,6 +32996,7 @@ void main() {
 			if (cameraStopped || chromeStopped) {
 				if (!travelKeys.size && !chromeKeys.size && !pressed) refreshHover();
 				requestDraw();
+				saveNow();
 			}
 		}
 		function resetCamera() {
@@ -32777,6 +33004,7 @@ void main() {
 			stage.resetView();
 			refreshHover();
 			requestDraw();
+			saveNow();
 			if (!settingsDialog?.open) surface.focus({ preventScroll: true });
 		}
 		function startDrag(event) {
@@ -32825,14 +33053,17 @@ void main() {
 			pressed.y = event.clientY;
 			surface.dataset.tool = "grabbing";
 			requestDraw();
+			queueAutosave();
 		}
 		function finishDrag(event) {
 			if (pressed?.id !== event.pointerId) return;
+			const changed = pressed.moved && (pressed.turningCamera || pressed.piece);
 			ignoreClick = !pressed.turningCamera && pressed.moved;
 			pressed = null;
 			if (surface.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
 			delete surface.dataset.tool;
 			updateHover(event);
+			if (changed) saveNow();
 		}
 		function cancelDrag(event) {
 			if (event && pressed?.id !== event.pointerId) return;
@@ -32850,14 +33081,17 @@ void main() {
 				growing = null;
 				status.textContent = "";
 			} else {
-				growing = stage.add(origin, readSettings());
+				const values = readSettings();
+				growing = stage.add(origin, values);
 				if (!growing) return;
+				applySettings(values);
 				startedAt = performance.now();
 				if (motionPreference.matches) stage.update(growing, 0, true);
 				status.textContent = "";
 			}
 			updateControls();
 			requestDraw();
+			saveNow();
 		}
 		function deleteHoveredChrome() {
 			if (!pointer || pressed || !stage.pieces.length) return;
@@ -32874,12 +33108,14 @@ void main() {
 			refreshHover();
 			updateControls();
 			requestDraw();
+			saveNow();
 		}
 		function undoChromeDeletion() {
 			if (!stage.undoDelete()) return;
 			if (!pressed) refreshHover();
 			updateControls();
 			requestDraw();
+			saveNow();
 		}
 		async function changePhoto() {
 			const file = fileInput.files[0];
@@ -32887,17 +33123,15 @@ void main() {
 			if (!file) return;
 			const request = ++uploadRequest;
 			status.textContent = "새 사진을 불러오는 중…";
-			const objectUrl = URL.createObjectURL(file);
 			try {
-				const nextPhoto = await loadImage(objectUrl);
+				const nextPhoto = await loadPhotoBlob(file);
 				if (signal.aborted || request !== uploadRequest) return;
-				setPhoto(nextPhoto, file.name);
+				setPhoto(nextPhoto, file.name, file);
+				saveNow();
 				status.textContent = stage ? "" : "크롬을 만들려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
 				if (settingsDialog?.open) settingsDialog.close();
 			} catch {
 				if (!signal.aborted && request === uploadRequest) status.textContent = "사진을 열 수 없어요. JPG, PNG 또는 WebP로 다시 선택해 주세요.";
-			} finally {
-				URL.revokeObjectURL(objectUrl);
 			}
 		}
 		function saveScene() {
@@ -33021,7 +33255,8 @@ void main() {
 		}, { signal });
 		photoButton.addEventListener("click", () => fileInput.click(), { signal });
 		fileInput.addEventListener("change", changePhoto, { signal });
-		photoButton.disabled = false;
+		settings.addEventListener("input", queueAutosave, { signal });
+		settings.addEventListener("change", saveNow, { signal });
 		if (settingsButton && settingsDialog && closeSettings) {
 			settingsButton.addEventListener("click", () => {
 				clearMovementKeys();
@@ -33042,7 +33277,10 @@ void main() {
 		}
 		save.addEventListener("click", saveScene, { signal });
 		resetView?.addEventListener("click", resetCamera, { signal });
-		marker.addEventListener("change", requestDraw, { signal });
+		marker.addEventListener("change", () => {
+			requestDraw();
+			saveNow();
+		}, { signal });
 		window.addEventListener("keydown", handleShortcut, { signal });
 		motionPreference.addEventListener("change", requestDraw, { signal });
 		window.addEventListener("keyup", releaseMovementKey, { signal });
@@ -33051,21 +33289,58 @@ void main() {
 			clearMovementKeys();
 			cancelDrag();
 		}, { signal });
+		document.addEventListener("visibilitychange", () => {
+			if (document.visibilityState === "hidden") flushAutosave();
+		}, { signal });
+		window.addEventListener("pagehide", flushAutosave, { signal });
 		updateControls();
 		async function loadDefaultPhoto() {
 			try {
-				const background = await loadImage(misty_coast_default);
+				const response = await fetch(misty_coast_default, { signal });
+				if (!response.ok) throw new Error("The default photo could not be loaded.");
+				const blob = await response.blob();
+				const background = await loadPhotoBlob(blob);
 				if (signal.aborted || photo) return;
-				setPhoto(background, "안개 낀 바다");
+				setPhoto(background, "안개 낀 바다", blob);
 				if (!uploadRequest) status.textContent = stage ? "" : "크롬을 만들려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
 			} catch {
 				if (!signal.aborted && !uploadRequest) status.textContent = "기본 사진을 열 수 없어요. 사진 바꾸기로 사진을 선택해 주세요.";
 			}
 		}
-		loadDefaultPhoto();
+		async function initializeWork() {
+			if (stage) try {
+				const opened = await openWorkStorage();
+				if (signal.aborted) {
+					opened.close();
+					return;
+				}
+				storage = opened;
+				const saved = await storage.load();
+				if (signal.aborted) return;
+				if (saved) {
+					if (saved.version !== 1 || !(saved.photo?.blob instanceof Blob) || typeof saved.photo.name !== "string" || !saved.scene || !saved.settings) throw new Error("Invalid saved work.");
+					const image = await loadPhotoBlob(saved.photo.blob);
+					if (signal.aborted) return;
+					setPhoto(image, saved.photo.name, saved.photo.blob, saved.scene);
+					applySettings(saved.settings);
+					marker.checked = saved.markerVisible === true;
+					status.textContent = "";
+				}
+				reportWorkStatus(saved ? "저장된 작업을 열었어요." : "변경사항을 이 브라우저에 자동 저장합니다.");
+			} catch {
+				reportWorkStatus(storage ? "저장된 작업을 불러올 수 없어요." : "이 브라우저에서 자동 저장을 사용할 수 없어요.");
+			}
+			else reportWorkStatus("이 브라우저에서 자동 저장을 사용할 수 없어요.");
+			if (signal.aborted) return;
+			photoButton.disabled = false;
+			if (!photo) await loadDefaultPhoto();
+		}
+		initializeWork();
 		return () => {
+			flushAutosave();
 			events.abort();
 			if (frameId !== null) cancelAnimationFrame(frameId);
+			storage?.close();
 			stage?.dispose();
 		};
 	}
