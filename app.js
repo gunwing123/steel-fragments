@@ -32651,6 +32651,110 @@ void main() {
 		}
 	}
 	//#endregion
+	//#region src/steel/steelWorkHtml.js
+	function toBase64(bytes) {
+		if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+		const chunks = [];
+		const chunkSize = 24576;
+		for (let offset = 0; offset < bytes.length; offset += chunkSize) chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))));
+		return chunks.join("");
+	}
+	function fromBase64(text) {
+		if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
+		return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+	}
+	function encodeBuffer(array) {
+		return toBase64(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+	}
+	function encodeMesh(mesh) {
+		return {
+			...mesh,
+			positions: encodeBuffer(mesh.positions),
+			normals: encodeBuffer(mesh.normals),
+			indices: encodeBuffer(mesh.indices),
+			indexSize: mesh.indices.BYTES_PER_ELEMENT
+		};
+	}
+	function decodeMesh({ indexSize, ...mesh }) {
+		if (indexSize !== 2 && indexSize !== 4) throw new Error("Invalid chrome index size.");
+		const IndexArray = indexSize === 2 ? Uint16Array : Uint32Array;
+		return {
+			...mesh,
+			positions: new Float32Array(fromBase64(mesh.positions).buffer),
+			normals: new Float32Array(fromBase64(mesh.normals).buffer),
+			indices: new IndexArray(fromBase64(mesh.indices).buffer)
+		};
+	}
+	function mapMeshes(scene, transform) {
+		return {
+			...scene,
+			pieces: scene.pieces.map(transform),
+			deleted: scene.deleted.map(({ piece, index }) => ({
+				piece: transform(piece),
+				index
+			}))
+		};
+	}
+	async function serializeWork(work) {
+		const { blob, name } = work.photo;
+		const photo = {
+			name,
+			type: blob.type,
+			base64: toBase64(new Uint8Array(await blob.arrayBuffer()))
+		};
+		const encoded = {
+			...work,
+			photo,
+			scene: mapMeshes(work.scene, encodeMesh)
+		};
+		return JSON.stringify(encoded).replaceAll("<", "\\u003c");
+	}
+	function readEmbeddedWork(json) {
+		const work = JSON.parse(json);
+		const { name, type, base64 } = work.photo;
+		return {
+			...work,
+			photo: {
+				name,
+				blob: new Blob([fromBase64(base64)], { type })
+			},
+			scene: mapMeshes(work.scene, decodeMesh)
+		};
+	}
+	async function readAsset(element, url) {
+		if (!url) return element.textContent;
+		const response = await fetch(url);
+		if (!response.ok) throw new Error("Could not open a file needed for HTML export.");
+		return response.text();
+	}
+	function createWorkHtmlExporter(panel) {
+		const script = document.currentScript;
+		const style = document.getElementById("steel-runtime-style");
+		if (!script || !style) return null;
+		const markup = panel.outerHTML;
+		const metadata = [...document.head.querySelectorAll("meta[charset], meta[name=\"viewport\"], meta[name=\"theme-color\"], title")].map((element) => element.outerHTML).join("\n");
+		return async (work) => {
+			const [css, code, json] = await Promise.all([
+				readAsset(style, style instanceof HTMLLinkElement ? style.href : ""),
+				readAsset(script, script.src),
+				serializeWork(work)
+			]);
+			return new Blob([
+				"<!doctype html>\n<html lang=\"ko\">\n<head>\n",
+				metadata,
+				"\n<style id=\"steel-runtime-style\">\n",
+				css.replace(/<\/style/gi, "<\\/style"),
+				"\n</style>\n</head>\n<body>\n",
+				markup,
+				"\n<script type=\"application/json\" id=\"steel-embedded-work\">\n",
+				json,
+				"\n<\/script>\n<script>\n",
+				code.replace(/<\/script/gi, "<\\/script"),
+				"\n<\/script>\n</body>\n</html>\n"
+			], { type: "text/html;charset=utf-8" });
+		};
+	}
+	//#endregion
 	//#region src/steel/steelWorkStorage.js
 	var DATABASE_NAME = "steel-fragments-work";
 	var STORE_NAME = "work";
@@ -32706,6 +32810,7 @@ void main() {
 	var TRAVEL_STEP = 42;
 	var CHROME_STEP = 13;
 	var AUTOSAVE_DELAY = 650;
+	var WEBGL_MESSAGE = "크롬을 표시하려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
 	var ARROW_DIRECTIONS = {
 		arrowleft: [-1, 0],
 		arrowright: [1, 0],
@@ -32726,6 +32831,16 @@ void main() {
 			URL.revokeObjectURL(url);
 		}
 	}
+	function downloadFile(blob, fileName) {
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = fileName;
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 1e3);
+	}
 	function numberSetting(input, { min, max, value }) {
 		const number = input.valueAsNumber;
 		return Number.isFinite(number) ? Math.max(min, Math.min(max, Math.round(number))) : value;
@@ -32745,6 +32860,11 @@ void main() {
 		const marker = panel.querySelector(".steel-marker");
 		const photoButton = panel.querySelector("[data-steel-action=\"photo\"]");
 		const save = panel.querySelector("[data-steel-action=\"save\"]");
+		const saveHtml = panel.querySelector("[data-steel-action=\"save-html\"]");
+		const exportStatus = panel.querySelector("#steel-export-status");
+		const exportHtml = createWorkHtmlExporter(panel);
+		const embeddedWork = document.getElementById("steel-embedded-work");
+		saveHtml.hidden = !exportHtml;
 		const resetView = panel.querySelector("[data-steel-action=\"reset-view\"]");
 		const settingsButton = panel.querySelector("[data-steel-action=\"settings\"]");
 		const settingsDialog = panel.querySelector("#steel-settings-dialog");
@@ -32783,6 +32903,7 @@ void main() {
 		let saveTimer = null;
 		let savePending = false;
 		let saveGeneration = 0;
+		let exporting = false;
 		function updateControls() {
 			const count = stage?.pieces.length ?? 0;
 			panel.dataset.phase = growing ? "running" : count ? "frozen" : "idle";
@@ -32793,6 +32914,7 @@ void main() {
 			if (resetView) resetView.disabled = surface.disabled;
 			marker.disabled = !count;
 			save.disabled = !photo;
+			saveHtml.disabled = !photo || !stage || exporting;
 			variation.textContent = !photo ? "" : count ? `크롬 ${count}개 · ${growing ? "성장 중" : "고정됨"}` : "원본";
 		}
 		function readSettings() {
@@ -32831,18 +32953,21 @@ void main() {
 			savePending = false;
 			saveWork(++saveGeneration);
 		}
+		function snapshotWork() {
+			return {
+				version: 1,
+				photo: {
+					blob: photo.blob,
+					name: photo.name
+				},
+				scene: stage.snapshot(),
+				settings: readSettings(),
+				markerVisible: marker.checked
+			};
+		}
 		async function saveWork(generation) {
 			try {
-				await storage.save({
-					version: 1,
-					photo: {
-						blob: photo.blob,
-						name: photo.name
-					},
-					scene: stage.snapshot(),
-					settings: readSettings(),
-					markerVisible: marker.checked
-				});
+				await storage.save(snapshotWork());
 				if (generation === saveGeneration && !savePending) reportWorkStatus("자동 저장됨");
 			} catch {
 				if (generation === saveGeneration && !savePending) reportWorkStatus("이 브라우저에 작업을 저장할 수 없어요.");
@@ -33128,7 +33253,7 @@ void main() {
 				if (signal.aborted || request !== uploadRequest) return;
 				setPhoto(nextPhoto, file.name, file);
 				saveNow();
-				status.textContent = stage ? "" : "크롬을 만들려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
+				status.textContent = stage ? "" : WEBGL_MESSAGE;
 				if (settingsDialog?.open) settingsDialog.close();
 			} catch {
 				if (!signal.aborted && request === uploadRequest) status.textContent = "사진을 열 수 없어요. JPG, PNG 또는 WebP로 다시 선택해 주세요.";
@@ -33145,16 +33270,27 @@ void main() {
 					status.textContent = "장면을 저장할 수 없어요.";
 					return;
 				}
-				const url = URL.createObjectURL(blob);
-				const link = document.createElement("a");
-				link.href = url;
-				link.download = fileName;
-				document.body.append(link);
-				link.click();
-				link.remove();
-				setTimeout(() => URL.revokeObjectURL(url), 1e3);
+				downloadFile(blob, fileName);
 				status.textContent = "현재 장면을 JPG로 저장했어요.";
 			}, "image/jpeg", .96);
+		}
+		async function saveWorkFile() {
+			if (!photo || !stage || !exportHtml || exporting) return;
+			exporting = true;
+			saveHtml.disabled = true;
+			exportStatus.textContent = "3D 작업을 HTML로 저장 중…";
+			try {
+				const work = snapshotWork();
+				const file = await exportHtml(work);
+				if (signal.aborted) return;
+				downloadFile(file, "크롬-작업.html");
+				exportStatus.textContent = "3D 작업을 HTML로 저장했어요.";
+			} catch {
+				if (!signal.aborted) exportStatus.textContent = "HTML을 저장할 수 없어요. 다시 시도해 주세요.";
+			} finally {
+				exporting = false;
+				if (!signal.aborted) saveHtml.disabled = false;
+			}
 		}
 		function toggleControls() {
 			const hiding = panel.dataset.controls === "visible";
@@ -33276,6 +33412,7 @@ void main() {
 			}, { signal });
 		}
 		save.addEventListener("click", saveScene, { signal });
+		saveHtml.addEventListener("click", saveWorkFile, { signal });
 		resetView?.addEventListener("click", resetCamera, { signal });
 		marker.addEventListener("change", () => {
 			requestDraw();
@@ -33302,13 +33439,31 @@ void main() {
 				const background = await loadPhotoBlob(blob);
 				if (signal.aborted || photo) return;
 				setPhoto(background, "안개 낀 바다", blob);
-				if (!uploadRequest) status.textContent = stage ? "" : "크롬을 만들려면 WebGL 2를 지원하는 브라우저가 필요합니다.";
+				if (!uploadRequest) status.textContent = stage ? "" : WEBGL_MESSAGE;
 			} catch {
 				if (!signal.aborted && !uploadRequest) status.textContent = "기본 사진을 열 수 없어요. 사진 바꾸기로 사진을 선택해 주세요.";
 			}
 		}
+		async function restoreWork(saved) {
+			if (saved.version !== 1 || !(saved.photo?.blob instanceof Blob) || typeof saved.photo.name !== "string" || !saved.scene || !saved.settings) throw new Error("Invalid saved work.");
+			const image = await loadPhotoBlob(saved.photo.blob);
+			if (signal.aborted) return;
+			setPhoto(image, saved.photo.name, saved.photo.blob, stage ? saved.scene : null);
+			applySettings(saved.settings);
+			marker.checked = saved.markerVisible === true;
+			status.textContent = stage ? "" : WEBGL_MESSAGE;
+		}
 		async function initializeWork() {
-			if (stage) try {
+			if (embeddedWork) try {
+				await restoreWork(readEmbeddedWork(embeddedWork.textContent));
+				reportWorkStatus(stage ? "편집한 작업은 HTML로 다시 저장할 수 있어요." : WEBGL_MESSAGE);
+			} catch {
+				if (!signal.aborted) panel.dataset.controls = "visible";
+				const message = "이 HTML 파일의 작업을 열 수 없어요.";
+				status.textContent = message;
+				reportWorkStatus(message);
+			}
+			else if (stage) try {
 				const opened = await openWorkStorage();
 				if (signal.aborted) {
 					opened.close();
@@ -33317,15 +33472,7 @@ void main() {
 				storage = opened;
 				const saved = await storage.load();
 				if (signal.aborted) return;
-				if (saved) {
-					if (saved.version !== 1 || !(saved.photo?.blob instanceof Blob) || typeof saved.photo.name !== "string" || !saved.scene || !saved.settings) throw new Error("Invalid saved work.");
-					const image = await loadPhotoBlob(saved.photo.blob);
-					if (signal.aborted) return;
-					setPhoto(image, saved.photo.name, saved.photo.blob, saved.scene);
-					applySettings(saved.settings);
-					marker.checked = saved.markerVisible === true;
-					status.textContent = "";
-				}
+				if (saved) await restoreWork(saved);
 				reportWorkStatus(saved ? "저장된 작업을 열었어요." : "변경사항을 이 브라우저에 자동 저장합니다.");
 			} catch {
 				reportWorkStatus(storage ? "저장된 작업을 불러올 수 없어요." : "이 브라우저에서 자동 저장을 사용할 수 없어요.");
@@ -33333,7 +33480,7 @@ void main() {
 			else reportWorkStatus("이 브라우저에서 자동 저장을 사용할 수 없어요.");
 			if (signal.aborted) return;
 			photoButton.disabled = false;
-			if (!photo) await loadDefaultPhoto();
+			if (!photo && !embeddedWork) await loadDefaultPhoto();
 		}
 		initializeWork();
 		return () => {
